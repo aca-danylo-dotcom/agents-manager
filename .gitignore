@@ -1,0 +1,31 @@
+# секреты
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# база
+*.db
+*.sqlite
+*.sqlite3
+
+# редакторы и ОС
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# служебное
+node_modules/
+.claude/
