@@ -479,20 +479,6 @@
       }).join('');
     }
 
-    function renderSummary() {
-      var g = groupStats(client.agentIds, state.period);
-      el('sumKpi').innerHTML =
-        kpi('Операций ' + periodWord(state.period), fmtInt(g.ops), deltaHtml(g.opsDelta)) +
-        kpi('Уникальных клиентов', fmtInt(g.uniqueUsers),
-          '<span class="delta">кому агент ответил сам</span>') +
-        kpi('Автоматизировано', fmtPct(g.autoPct, 0),
-          '<span class="delta">' + fmtInt(g.escalated) + ' ' +
-          plural(g.escalated, 'передана', 'передано', 'передано') + ' человеку</span>', 'good') +
-        kpi('Сэкономлено', fmtMoney(g.savedMoney),
-          '<span class="delta">≈ ' + g.savedDays.toFixed(1).replace('.', ',') + ' ' +
-          plural(Math.round(g.savedDays), 'рабочий день', 'рабочих дня', 'рабочих дней') + '</span>', 'grad');
-    }
-
     function renderDetail() {
       var a = M.agents[selected];
       var s = agentStats(a, state.period);
@@ -541,7 +527,7 @@
       redraws.forEach(function (f) { f(); });
     }
 
-    function renderAll() { renderList(); renderSummary(); renderDetail(); }
+    function renderAll() { renderList(); renderDetail(); }
 
     el('agentList').addEventListener('click', function (e) {
       var b = e.target.closest('.agent-item');
