@@ -1,16 +1,17 @@
 """FastAPI-приложение: отдаёт страницы дашборда и статику, принимает события от ботов.
 
-Цифры на страницах пока считает `mock-data.js` в браузере: реальные данные из БД
-подключаются на этапе 6, вход по логину — на этапе 9. Уже работают по-настоящему:
-приём событий (`/api/v1/events`, ключ агента) и управление клиентами и агентами
-(`/api/v1/admin/...`, пока без проверки прав — сервер не должен смотреть наружу).
+Цифры на страницах берутся из базы: страница запрашивает `/api/v1/stats/snapshot` и
+рисует по нему. Вход по логину — этап 9, пока адреса открыты и сервер не должен смотреть
+наружу. Работают: приём событий (`/api/v1/events`, ключ агента), управление клиентами и
+агентами (`/api/v1/admin/...`) и снимок данных для дашбордов (`/api/v1/stats/...`).
 
 Про адреса. Вёрстка этапа 2 остаётся самодостаточной: те же файлы лежат на GitHub Pages
 и открываются двойным кликом, поэтому ссылки внутри них — относительные имена файлов, а
 пути к статике идут через «../static/...». Чтобы ничего в разметке не править, приложение
 повторяет файловую структуру репозитория, а короткие адреса из плана («/dashboard»,
-«/admin/overview») работают как переадресация на неё. На этапе 6, когда шаблоны станут
-настоящими Jinja-шаблонами с общим base.html, короткие адреса станут основными.
+«/admin/overview») работают как переадресация на неё. Данные страница берёт запросом, а
+не подстановкой в шаблон, — поэтому один и тот же файл работает и с сервером, и без него:
+не достучавшись до API, он показывает демо-данные из `mock-data.js`.
 """
 
 from fastapi import FastAPI
@@ -20,7 +21,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
 
 from app.config import BASE_DIR, DEBUG, STATIC_DIR, TEMPLATES_DIR
-from app.routers import admin, events
+from app.routers import admin, events, stats
 
 app = FastAPI(title="Agent Stats", debug=DEBUG)
 
@@ -28,6 +29,8 @@ app = FastAPI(title="Agent Stats", debug=DEBUG)
 app.include_router(events.router)
 # управление клиентами и агентами
 app.include_router(admin.router)
+# данные для дашбордов
+app.include_router(stats.router)
 
 # статика лежит там же, где её ищет вёрстка
 app.mount("/web/static", StaticFiles(directory=STATIC_DIR), name="static")

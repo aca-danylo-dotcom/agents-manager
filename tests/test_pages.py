@@ -27,6 +27,14 @@ def test_short_url_keeps_query(client, filename, short):
     assert r.headers["location"] == f"/web/templates/{filename}?c=vympel&a=consultant"
 
 
-@pytest.mark.parametrize("path", ["css/app.css", "js/app.js", "js/mock-data.js"])
+@pytest.mark.parametrize("path", ["css/app.css", "js/app.js", "js/api.js", "js/mock-data.js"])
 def test_static(client, path):
     assert client.get(f"/web/static/{path}").status_code == 200
+
+
+@pytest.mark.parametrize("filename", list(PAGES))
+def test_page_loads_api_script(client, filename):
+    """Без api.js страница осталась бы на тестовых данных даже с работающим сервером."""
+    text = client.get(f"/web/templates/{filename}").text
+    assert "js/api.js" in text
+    assert text.index("js/api.js") < text.index("js/app.js")

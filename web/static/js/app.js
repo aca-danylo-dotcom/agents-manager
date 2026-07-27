@@ -1,12 +1,17 @@
 /* ============================================================
-   Agent Stats — логика дашбордов (этап 2, тестовые данные)
-   Точка входа: <body data-page="...">, см. route() внизу файла.
+   Agent Stats — логика дашбордов
+   Точка входа: <body data-page="...">, см. запуск внизу файла.
+
+   Данные приходят одним объектом от api.js: с сервера — из базы, без
+   сервера — тестовые из mock-data.js. Формат одинаковый, поэтому весь
+   счёт ниже не знает, откуда цифры; про режим говорит M.live.
    ============================================================ */
 
 (function () {
   'use strict';
 
-  var M = window.MOCK;
+  var M = null;                   // снимок данных, заполняется перед отрисовкой
+  var API = window.AgentStatsApi; // запросы к серверу, см. api.js
   var state = { period: 30 };
   var redraws = [];               // перерисовка графиков при ресайзе
 
@@ -35,6 +40,7 @@
       d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
   }
   function fmtAgo(min) {
+    if (min === null || min === undefined) return 'событий ещё не было';
     if (min < 60) return min + NBSP + 'мин назад';
     var h = Math.floor(min / 60), m = min % 60;
     return h + NBSP + 'ч' + (m ? ' ' + m + NBSP + 'мин' : '') + ' назад';
@@ -49,7 +55,9 @@
 
   /* ---------- расчёт метрик за период ---------- */
 
-  // сколько раз в среднем один и тот же человек обращается за период
+  // Оценка «сколько раз в среднем один и тот же человек обращается за период».
+  // Нужна только демо-данным: сервер присылает agent.periods, где уникальные
+  // клиенты посчитаны честным distinct, и тогда оценка не используется.
   var VISITS_PER_USER = { 1: 1.04, 7: 1.15, 30: 1.9, 90: 2.6 };
 
   // норма времени ответа, с которой сравниваем агента в блоке «Как работает агент»
@@ -66,9 +74,49 @@
       tokensIn: 0, tokensOut: 0, cost: 0, errors: 0
     };
     days.forEach(function (d) {
-      for (var k in t) t[k] += d[k];
+      // токенов и себестоимости в клиентском слое нет вовсе — считаем их нулём,
+      // иначе одно отсутствующее поле превратило бы всю сумму в NaN
+      for (var k in t) t[k] += d[k] || 0;
     });
     return t;
+  }
+
+  function zeros(n) {
+    var out = [];
+    for (var i = 0; i < n; i++) out.push(0);
+    return out;
+  }
+
+  /** Пустая история: только что созданный агент ещё не прислал ни одного события. */
+  function blankDays(count) {
+    var out = [];
+    for (var i = count - 1; i >= 0; i--) {
+      var d = new Date(M.today.getFullYear(), M.today.getMonth(), M.today.getDate() - i);
+      out.push({
+        date: d, ops: 0, automated: 0, users: 0, repeatUsers: 0, replySum: 0,
+        waitSum: 0, tokensIn: 0, tokensOut: 0, cost: 0, errors: 0
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Уникальные и повторные клиенты за период.
+   * Сервер считает их честно (один человек за неделю — один), тестовые данные
+   * знают только дневные суммы, поэтому для них остаётся прежняя оценка.
+   */
+  function usersOverPeriod(agent, period, dayTotals) {
+    var known = agent.periods && agent.periods[period];
+    if (known) {
+      return {
+        unique: known.users,
+        repeatShare: known.users ? known.repeat / known.users : 0
+      };
+    }
+    return {
+      unique: Math.round(dayTotals.users / (VISITS_PER_USER[period] || 2)),
+      repeatShare: dayTotals.users ? dayTotals.repeatUsers / dayTotals.users : 0
+    };
   }
 
   /**
@@ -80,9 +128,10 @@
     var cur = sumDays(slice(agent, period, 0));
     var prev = sumDays(slice(agent, period, 1));
 
-    var uniq = Math.round(cur.users / (VISITS_PER_USER[period] || 2));
+    var people = usersOverPeriod(agent, period, cur);
     var savedHours = cur.ops * client.manualMin / 60;
-    var clientCost = client.fee * period / 30;
+    // абонплата может быть не задана — тогда ни стоимости агента, ни ROI нет
+    var clientCost = client.fee ? client.fee * period / 30 : 0;
 
     return {
       period: period,
@@ -94,8 +143,8 @@
       opsPrev: prev.ops,
       opsDelta: prev.ops ? (cur.ops - prev.ops) / prev.ops : 0,
 
-      uniqueUsers: uniq,
-      repeatShare: cur.users ? cur.repeatUsers / cur.users : 0,
+      uniqueUsers: people.unique,
+      repeatShare: people.repeatShare,
       autoPct: cur.ops ? cur.automated / cur.ops : 0,
       escalated: cur.ops - cur.automated,
 
@@ -119,7 +168,9 @@
       roi: clientCost ? (savedHours * client.hourlyRate - clientCost) / clientCost : 0,
       margin: clientCost - cur.cost,
 
-      online: agent.lastSeenMin < M.offlineAfterMin
+      // событий не было вовсе — это не «активен», это «связи ещё не было»
+      online: agent.lastSeenMin !== null && agent.lastSeenMin !== undefined &&
+        agent.lastSeenMin < M.offlineAfterMin
     };
   }
 
@@ -431,6 +482,104 @@
     if (box) box.innerHTML = '<p>' + text + '</p>';
   }
 
+  /* ---------- формы поверх страницы ---------- */
+
+  function esc(text) {
+    return String(text == null ? '' : text)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function fieldHtml(f) {
+    return '<div class="field"><label for="mf-' + f.name + '">' + esc(f.label) + '</label>' +
+      '<input id="mf-' + f.name + '" type="' + (f.type || 'text') + '"' +
+      (f.min != null ? ' min="' + f.min + '"' : '') +
+      (f.step != null ? ' step="' + f.step + '"' : '') +
+      ' value="' + esc(f.value) + '" placeholder="' + esc(f.placeholder || '') + '">' +
+      (f.hint ? '<span class="hint">' + esc(f.hint) + '</span>' : '') +
+      '</div>';
+  }
+
+  /**
+   * Небольшая форма поверх страницы: создать клиента, создать агента.
+   * Поля — [{name, label, type, value, placeholder, hint, min, step}].
+   * onSubmit(values, ui) получает введённое и помощников: ui.error(текст) объясняет
+   * отказ и возвращает кнопку в рабочее состояние, ui.close() закрывает окно,
+   * ui.done(html) показывает результат вместо формы — так выдаётся ключ агента,
+   * который надо успеть скопировать.
+   */
+  function openForm(opts) {
+    var submitText = opts.submit || 'Сохранить';
+    var back = document.createElement('div');
+    back.className = 'modal-back';
+    back.innerHTML =
+      '<div class="modal-card" role="dialog" aria-modal="true" aria-label="' + esc(opts.title) + '">' +
+      '<h3>' + esc(opts.title) + '</h3>' +
+      '<div class="modal-body">' + opts.fields.map(fieldHtml).join('') + '</div>' +
+      '<p class="modal-error" hidden></p>' +
+      '<div class="modal-actions">' +
+      '<button type="button" class="ghost-btn" data-close>Отмена</button>' +
+      '<button type="button" class="cta-btn" data-submit>' + esc(submitText) + '</button>' +
+      '</div></div>';
+    document.body.appendChild(back);
+
+    var card = back.querySelector('.modal-card');
+    var errBox = back.querySelector('.modal-error');
+
+    var ui = {
+      close: function () {
+        document.removeEventListener('keydown', onKey);
+        if (back.parentNode) back.parentNode.removeChild(back);
+      },
+      error: function (text) {
+        errBox.textContent = text;
+        errBox.hidden = false;
+        var b = card.querySelector('[data-submit]');
+        if (b) { b.disabled = false; b.textContent = submitText; }
+      },
+      done: function (html) {
+        card.innerHTML = html +
+          '<div class="modal-actions"><button type="button" class="cta-btn" data-close>Готово</button></div>';
+      }
+    };
+
+    function submitNow() {
+      var b = card.querySelector('[data-submit]');
+      if (!b || b.disabled) return;
+      var values = {};
+      opts.fields.forEach(function (f) {
+        var input = card.querySelector('#mf-' + f.name);
+        values[f.name] = input ? input.value.trim() : '';
+      });
+      errBox.hidden = true;
+      b.disabled = true;
+      b.textContent = 'Сохраняем…';
+      opts.onSubmit(values, ui);
+    }
+
+    function onKey(e) {
+      if (e.key === 'Escape') ui.close();
+      if (e.key === 'Enter' && e.target.tagName === 'INPUT') submitNow();
+    }
+    document.addEventListener('keydown', onKey);
+
+    back.addEventListener('click', function (e) {
+      if (e.target === back || e.target.closest('[data-close]')) { ui.close(); return; }
+      if (e.target.closest('[data-submit]')) submitNow();
+    });
+
+    var first = card.querySelector('input');
+    if (first) first.focus();
+    return ui;
+  }
+
+  /** Кнопки, меняющие данные, работают только с сервером; в демо честно об этом говорим. */
+  function needServer() {
+    if (M.live) return false;
+    toast('Демо-режим: изменения сохраняются, только когда страница открыта с сервера');
+    return true;
+  }
+
   /* ---------- переключатель периода ---------- */
 
   function initPeriod(onChange) {
@@ -488,7 +637,12 @@
     toast('Отчёт «' + filename + '» скачан');
   }
 
-  function isoDay(d) { return d.toISOString().slice(0, 10); }
+  /* Дата для отчёта — местная. toISOString() перевёл бы её в UTC и на нашем
+     поясе поставил бы в CSV предыдущий день. */
+  function isoDay(d) {
+    var m = d.getMonth() + 1, day = d.getDate();
+    return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (day < 10 ? '0' : '') + day;
+  }
 
   function clientReport(agentIds, period) {
     var rows = [['Дата', 'Агент', 'Операций', 'Автоматически', 'Передано человеку', 'Ср. ответ, с']];
@@ -507,8 +661,9 @@
     agentIds.forEach(function (id) {
       var a = M.agents[id];
       slice(a, period, 0).forEach(function (d) {
-        rows.push([isoDay(d.date), M.clients[a.clientId].name, a.name, d.ops, d.errors,
-          d.tokensIn, d.tokensOut, d.cost.toFixed(2).replace('.', ',')]);
+        var client = M.clients[a.clientId];
+        rows.push([isoDay(d.date), client ? client.name : '—', a.name, d.ops, d.errors,
+          d.tokensIn || 0, d.tokensOut || 0, (d.cost || 0).toFixed(2).replace('.', ',')]);
       });
     });
     return rows;
@@ -518,6 +673,13 @@
 
   function initDashboard() {
     var client = M.clients[M.currentClientId];
+    // база пустая или клиент ещё не заведён — страница должна объяснить это, а не сломаться
+    if (!client) return notFound('Кабинет пока пуст: клиент не найден.');
+    if (!client.agentIds.length) {
+      return notFound('У клиента «' + client.name + '» ещё нет агентов — ' +
+        'как только агент подключится и пришлёт первое событие, здесь появятся цифры.');
+    }
+
     var selected = client.agentIds[0];
 
     el('clientName').textContent = client.name;
@@ -633,6 +795,11 @@
 
   function initAdminOverview() {
     var all = Object.keys(M.agents);
+    // ни одного агента — считать нечего, и графики рисовать не по чему
+    if (!all.length) {
+      return notFound('Пока нет ни одного агента. Заведите клиента и агента в разделе «Клиенты» — ' +
+        'цифры появятся после первого события.');
+    }
 
     function render() {
       var g = groupStats(all, state.period);
@@ -724,7 +891,13 @@
 
   function initAdminClients() {
     function render() {
-      el('clientCards').innerHTML = Object.keys(M.clients).map(function (cid) {
+      var ids = Object.keys(M.clients);
+      if (!ids.length) {
+        el('clientCards').innerHTML =
+          '<p class="sub">Клиентов пока нет — начните с кнопки «Новый клиент».</p>';
+        return;
+      }
+      el('clientCards').innerHTML = ids.map(function (cid) {
         var c = M.clients[cid];
         var g = groupStats(c.agentIds, state.period);
         var chip = g.offline
@@ -734,15 +907,15 @@
         return '<a class="client-card" href="admin_client.html?c=' + cid + '">' +
           '<span class="head"><span>' +
           '<span class="cname">' + c.name + '</span>' +
-          '<span class="contact">' + c.contact + '</span>' +
+          '<span class="contact">' + (c.contact || 'контакт не указан') + '</span>' +
           '</span>' + chip + '</span>' +
           '<span class="facts">' +
           fact('Агентов', c.agentIds.length) +
           fact('Операций ' + periodWord(state.period), fmtInt(g.ops)) +
           fact('Маржа', fmtMoney(g.margin)) +
           '</span>' +
-          '<span class="since">подключён ' + c.since + ' · абонплата ' +
-          fmtMoney(c.fee) + '/мес</span>' +
+          '<span class="since">подключён ' + (c.since || '—') + ' · ' +
+          (c.fee ? 'абонплата ' + fmtMoney(c.fee) + '/мес' : 'абонплата не задана') + '</span>' +
           '</a>';
       }).join('');
     }
@@ -751,7 +924,38 @@
     }
 
     el('btnNewClient').addEventListener('click', function () {
-      toast('Создание клиента появится на этапе «Админка: управление»');
+      if (needServer()) return;
+      openForm({
+        title: 'Новый клиент',
+        submit: 'Создать',
+        fields: [
+          { name: 'name', label: 'Название', placeholder: 'Например: Вымпел' },
+          { name: 'contact', label: 'Контакт', placeholder: 'почта или телефон' },
+          { name: 'hourly_rate', label: 'Ставка оператора, ₴/час', type: 'number', min: 0, step: 10, value: 250 },
+          { name: 'manual_min', label: 'Время на обращение вручную, мин', type: 'number', min: 1, step: 1, value: 6 },
+          {
+            name: 'fee', label: 'Абонплата, ₴/мес', type: 'number', min: 0, step: 500,
+            placeholder: 'необязательно', hint: 'Нужна для расчёта маржи, клиенту не видна'
+          }
+        ],
+        onSubmit: function (v, ui) {
+          if (!v.name) { ui.error('Укажите название клиента'); return; }
+          var body = {
+            name: v.name,
+            hourly_rate: +v.hourly_rate || 0,
+            manual_min: +v.manual_min || 1
+          };
+          if (v.contact) body.contact = v.contact;
+          if (v.fee) body.fee = +v.fee;
+          API.createClient(body).then(function (created) {
+            ui.close();
+            // сразу в карточку: следующий шаг — завести агента и забрать ключ
+            location.href = 'admin_client.html?c=' + created.id;
+          }, function (err) {
+            ui.error(err.message || 'Не получилось создать клиента');
+          });
+        }
+      });
     });
 
     initPeriod(render);
@@ -766,10 +970,12 @@
     if (!c) { notFound('Клиент не найден.'); return; }
 
     el('ccName').textContent = c.name;
-    el('ccMeta').textContent = c.contact + ' · подключён ' + c.since;
+    el('ccMeta').textContent = (c.contact || 'контакт не указан') +
+      (c.since ? ' · подключён ' + c.since : '');
     el('ccRate').value = c.hourlyRate;
     el('ccTime').value = c.manualMin;
-    el('ccFee').value = c.fee;
+    // абонплата необязательна: пустое поле — значит не задана, а не «ноль»
+    el('ccFee').value = c.fee != null ? c.fee : '';
 
     function render() {
       var g = groupStats(c.agentIds, state.period);
@@ -782,6 +988,12 @@
           g.margin > 0 ? 'good' : 'bad') +
         kpi('Экономия клиента', fmtMoney(g.savedMoney),
           '<span class="delta">это он видит у себя в кабинете</span>', 'grad');
+
+      if (!c.agentIds.length) {
+        el('ccAgents').innerHTML =
+          '<p class="sub" style="margin:0">Агентов пока нет — добавьте первого кнопкой ниже.</p>';
+        return;
+      }
 
       el('ccAgents').innerHTML = c.agentIds.map(function (id) {
         var s = agentStats(M.agents[id], state.period);
@@ -803,18 +1015,47 @@
       var id = b.dataset.toggle;
       var span = el('ccAgents').querySelector('[data-key="' + id + '"]');
       var hidden = b.textContent === 'показать';
-      span.textContent = hidden ? M.agents[id].apiKey : 'ags_live_••••••••••••';
+      span.textContent = hidden
+        ? (M.agents[id].apiKey || 'ключ виден только агентству')
+        : 'ags_live_••••••••••••';
       b.textContent = hidden ? 'скрыть' : 'показать';
     });
 
     el('ccSave').addEventListener('click', function () {
-      c.hourlyRate = +el('ccRate').value || c.hourlyRate;
-      c.manualMin = +el('ccTime').value || c.manualMin;
-      c.fee = +el('ccFee').value || c.fee;
-      el('ccSaved').hidden = false;
-      setTimeout(function () { el('ccSaved').hidden = true; }, 2200);
-      render();
-      toast('Параметры пересчитаны — цифры обновились');
+      var rate = +el('ccRate').value;
+      var manual = +el('ccTime').value;
+      var feeRaw = el('ccFee').value.trim();
+      var fee = feeRaw === '' ? null : +feeRaw;   // пустое поле — абонплаты нет
+
+      if (!(rate >= 0)) { toast('Ставка оператора должна быть числом'); el('ccRate').focus(); return; }
+      if (!(manual >= 1)) { toast('Время на обращение — не меньше минуты'); el('ccTime').focus(); return; }
+
+      function applyLocally() {
+        c.hourlyRate = rate;
+        c.manualMin = manual;
+        c.fee = fee;
+        el('ccSaved').hidden = false;
+        setTimeout(function () { el('ccSaved').hidden = true; }, 2200);
+        render();
+      }
+
+      if (!M.live) {   // демо без сервера: пересчитываем на месте, чтобы кнопка не молчала
+        applyLocally();
+        toast('Демо-режим: параметры пересчитаны только на этой странице');
+        return;
+      }
+
+      var btn = el('ccSave');
+      btn.disabled = true;
+      API.updateClient(cid, { hourly_rate: rate, manual_min: manual, fee: fee })
+        .then(function () {
+          btn.disabled = false;
+          applyLocally();
+          toast('Параметры сохранены — цифры пересчитаны');
+        }, function (err) {
+          btn.disabled = false;
+          toast(err.message || 'Не получилось сохранить параметры');
+        });
     });
 
     el('ccAddAgent').addEventListener('click', function () {
@@ -826,8 +1067,51 @@
     el('ccCreateAgent').addEventListener('click', function () {
       var name = el('naName').value.trim();
       if (!name) { toast('Укажите название агента'); el('naName').focus(); return; }
-      toast('Создание агента и выдача ключа появятся на этапе «Админка: управление»');
+      if (needServer()) return;
+
+      var body = { name: name, platform: el('naPlatform').value.trim() || 'Telegram' };
+      var note = el('naNote').value.trim();
+      if (note) body.note = note;
+
+      var btn = el('ccCreateAgent');
+      btn.disabled = true;
+      API.createAgent(cid, body).then(function (created) {
+        btn.disabled = false;
+        var id = String(created.id);
+        // событий у нового агента ещё нет: пустые дни, чтобы страница считала по нему нули
+        M.agents[id] = {
+          id: id, name: created.name, platform: created.platform, clientId: cid,
+          lastSeenMin: null, days: blankDays(M.days || 90), hours: zeros(24), periods: {},
+          apiKey: created.api_key, errorLog: []
+        };
+        c.agentIds.push(id);
+
+        el('naName').value = '';
+        el('naNote').value = '';
+        el('newAgentForm').hidden = true;
+        el('ccAddAgent').textContent = '+ Добавить агента';
+        render();
+
+        showKey(created);
+      }, function (err) {
+        btn.disabled = false;
+        toast(err.message || 'Не получилось создать агента');
+      });
     });
+
+    /** Ключ показываем один раз крупно: его нужно вписать в `.env` бота. */
+    function showKey(agent) {
+      openForm({
+        title: 'Агент «' + agent.name + '» создан',
+        fields: [],
+        onSubmit: function (_v, ui) { ui.close(); }
+      }).done(
+        '<h3>Агент «' + esc(agent.name) + '» создан</h3>' +
+        '<p class="sub">Впишите ключ в <code>.env</code> бота — переменная ' +
+        '<code>AGENT_STATS_KEY</code>. Ключ всегда можно посмотреть в списке агентов.</p>' +
+        '<p class="modal-key">' + esc(agent.api_key) + '</p>'
+      );
+    }
 
     initPeriod(render);
     render();
@@ -880,7 +1164,7 @@
 
       var since = new Date(M.today);
       since.setDate(since.getDate() - state.period);
-      var log = a.errorLog.filter(function (e) { return e.at >= since; }).slice(0, 12);
+      var log = (a.errorLog || []).filter(function (e) { return e.at >= since; }).slice(0, 12);
       el('aaErrors').innerHTML = log.length
         ? log.map(function (e) {
             return '<div class="error-row"><span class="msg">' + e.msg + '</span>' +
@@ -943,8 +1227,33 @@
     'admin-agent': initAdminAgent
   };
 
+  /** Подпись у переключателя внизу: демо это или живые данные из базы. */
+  function markMode() {
+    var label = document.querySelector('.demo-switch span');
+    if (label) label.textContent = M.live ? 'Данные с сервера:' : 'Демо-режим:';
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     var page = document.body.dataset.page;
-    if (PAGES[page]) PAGES[page]();
+    if (!PAGES[page]) return;
+
+    var opts = {};
+    // кабинет можно открыть за конкретного клиента: ?c=<id> — тогда сервер отдаст
+    // клиентский слой, без токенов, себестоимости и ключей
+    if (page === 'dashboard') {
+      var cid = new URLSearchParams(location.search).get('c');
+      if (cid) opts.clientId = cid;
+    }
+
+    var ready = API
+      ? API.loadSnapshot(opts)
+      : Promise.resolve(window.MOCK || null);   // api.js не подключён — остаются демо-данные
+
+    ready.then(function (data) {
+      if (!data) { notFound('Данные недоступны: сервер не ответил.'); return; }
+      M = data;
+      markMode();
+      PAGES[page]();
+    });
   });
 })();

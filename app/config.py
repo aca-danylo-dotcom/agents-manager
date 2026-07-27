@@ -21,5 +21,9 @@ DATABASE_URL = os.getenv("DATABASE_URL") or f"sqlite:///{DB_PATH}"
 # сколько минут без событий считаем «нет связи» с агентом
 OFFLINE_AFTER_MIN = int(os.getenv("OFFLINE_AFTER_MIN") or 120)
 
+# события хранятся в UTC, а «день» и «час пик» на дашборде должны быть местными:
+# смещение в минутах (180 = Киев летом). Меняется одной строкой в .env при переезде.
+TZ_OFFSET_MIN = int(os.getenv("TZ_OFFSET_MIN") or 180)
+
 # режим разработки: подробные ошибки и автоперезагрузка
 DEBUG = (os.getenv("DEBUG") or "1").strip().lower() in {"1", "true", "yes"}
