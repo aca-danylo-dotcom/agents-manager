@@ -1,8 +1,8 @@
 """Приём событий от ботов: POST /api/v1/events.
 
-Ответ 202: событие принято и записано в сырой лог. Считать метрики из него будет
-агрегация (этап 7) — здесь запись должна быть максимально дешёвой, потому что
-боты шлют события в горячем пути и ждать нас не должны.
+Ответ 202: событие принято и записано в сырой лог. Считает метрики из него
+агрегация (`app/rollup.py`) — здесь запись должна быть максимально дешёвой, потому
+что боты шлют события в горячем пути и ждать нас не должны.
 """
 
 from fastapi import APIRouter, Depends, status
@@ -23,11 +23,17 @@ def ingest_event(
     db: Session = Depends(get_db),
 ) -> EventAccepted:
     """Записать событие агента, чей ключ пришёл в заголовке."""
+    payload = event.payload.model_dump(mode="json")
+    external_user_id = payload.get("external_user_id")
+
     row = Event(
         agent_id=agent.id,
         type=event.type,
         # mode="json" — чтобы вложенные даты легли в JSON-колонку строками
-        payload=event.payload.model_dump(mode="json"),
+        payload=payload,
+        # копией в колонку: по ней считаются уникальные клиенты за период,
+        # запрос distinct по JSON-полю база не потянет
+        external_user_id=str(external_user_id) if external_user_id is not None else None,
         occurred_at=event.occurred_at or utcnow(),
     )
     db.add(row)

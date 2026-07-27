@@ -4,6 +4,7 @@
 рисует по нему. Вход по логину — этап 9, пока адреса открыты и сервер не должен смотреть
 наружу. Работают: приём событий (`/api/v1/events`, ключ агента), управление клиентами и
 агентами (`/api/v1/admin/...`) и снимок данных для дашбордов (`/api/v1/stats/...`).
+Вместе с приложением поднимается ночная агрегация событий (`app/scheduler.py`).
 
 Про адреса. Вёрстка этапа 2 остаётся самодостаточной: те же файлы лежат на GitHub Pages
 и открываются двойным кликом, поэтому ссылки внутри них — относительные имена файлов, а
@@ -14,16 +15,28 @@
 не достучавшись до API, он показывает демо-данные из `mock-data.js`.
 """
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
 
+from app import scheduler
 from app.config import BASE_DIR, DEBUG, STATIC_DIR, TEMPLATES_DIR
 from app.routers import admin, events, stats
 
-app = FastAPI(title="Agent Stats", debug=DEBUG)
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Пока приложение живо — живёт и ночная агрегация (`app/scheduler.py`)."""
+    scheduler.start()
+    yield
+    scheduler.shutdown()
+
+
+app = FastAPI(title="Agent Stats", debug=DEBUG, lifespan=lifespan)
 
 # приём событий от ботов
 app.include_router(events.router)

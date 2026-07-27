@@ -1,12 +1,20 @@
-"""Снимок данных для дашбордов: клиенты, агенты и метрики, посчитанные из сырых событий.
+"""Снимок данных для дашбордов: клиенты, агенты и метрики по дням.
 
 Вёрстка этапа 2 умеет работать с готовым объектом `window.MOCK`, поэтому снимок
 намеренно повторяет его структуру один в один — страницы просто меняют источник
 данных, а не способ счёта. Отсюда camelCase в ключах: это контракт с браузером,
 а не питоновский код.
 
-Метрики считаются на лету по таблице `events`. Предпосчёт в `daily_stats` —
-отдельный этап (7), тогда меняется только внутренность этого модуля.
+Откуда берутся цифры:
+
+* **прошедшие дни** — из `daily_stats`, их сворачивает `app/rollup.py`. Сутки не
+  меняются задним числом, пересчитывать их на каждый заход незачем;
+* **сегодня** — считается на лету по событиям одних суток: день ещё идёт, и
+  дашборд должен показывать свежее число, а не вчерашний слепок;
+* **уникальные клиенты за 7/30/90 дней** — отдельным запросом с `distinct`.
+  Их нельзя сложить из суточных: человек, писавший три дня подряд, — это один
+  уникальный клиент за неделю, а не три;
+* **лог ошибок** — по сырым `events`: это аудит, там нужен текст, а не счётчик.
 
 Два слоя из плана MVP различает флаг `internal`:
 
@@ -17,19 +25,20 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import OFFLINE_AFTER_MIN, TZ_OFFSET_MIN
-from app.models import Agent, Client, Event, utcnow
+from app.models import Agent, Client, DailyStat, Event, utcnow
+from app.rollup import day_bounds
 
 # глубина истории по умолчанию — столько же, сколько было в тестовых данных
 DEFAULT_DAYS = 90
 MAX_DAYS = 365
 
-# периоды, которые умеет переключать вёрстка; уникальные клиенты за каждый
-# считаются честным distinct, а не суммой по дням (один человек за неделю — один)
+# периоды, которые умеет переключать вёрстка
 PERIODS = (1, 7, 30, 90)
 
 # сколько последних ошибок показывает админка
@@ -97,6 +106,23 @@ def _empty_day(day: date) -> dict:
     }
 
 
+def _day_from_row(row: DailyStat) -> dict:
+    """Строка агрегата → день в формате вёрстки."""
+    return {
+        "date": row.day.isoformat(),
+        "ops": row.ops,
+        "automated": row.automated,
+        "users": row.unique_users,
+        "repeatUsers": row.repeat_users,
+        "replySum": float(row.reply_sum_ms),
+        "waitSum": float(row.wait_sum_ms),
+        "tokensIn": row.tokens_in,
+        "tokensOut": row.tokens_out,
+        "cost": float(row.cost or 0),
+        "errors": row.errors,
+    }
+
+
 class _AgentBuffer:
     """Копилка по одному агенту: заполняется за один проход по его событиям."""
 
@@ -105,7 +131,6 @@ class _AgentBuffer:
         # день → сколько операций у каждого внешнего пользователя
         self.users: dict[date, Counter] = defaultdict(Counter)
         self.hours = [0] * 24
-        self.errors: list[dict] = []
 
     def day(self, day: date) -> dict:
         bucket = self.days.get(day)
@@ -115,7 +140,12 @@ class _AgentBuffer:
 
 
 def _collect(events: list[Event]) -> dict[int, _AgentBuffer]:
-    """Разложить сырые события по агентам и дням. Один проход, без запросов в базу."""
+    """Разложить сырые события по агентам и дням. Один проход, без запросов в базу.
+
+    Правила счёта повторяют `app/rollup.py`: сюда попадает только сегодняшний день,
+    и он должен считаться так же, как вчерашний в агрегате, — иначе на полуночной
+    границе цифры дёрнутся.
+    """
     buffers: dict[int, _AgentBuffer] = defaultdict(_AgentBuffer)
 
     for event in events:
@@ -131,7 +161,9 @@ def _collect(events: list[Event]) -> dict[int, _AgentBuffer]:
                 bucket["automated"] += 1
             buffer.hours[local.hour] += 1
 
-            external_id = payload.get("external_user_id")
+            external_id = event.external_user_id
+            if external_id is None:
+                external_id = payload.get("external_user_id")
             if external_id is not None:
                 buffer.users[day][str(external_id)] += 1
 
@@ -148,8 +180,6 @@ def _collect(events: list[Event]) -> dict[int, _AgentBuffer]:
 
         elif event.type == "error":
             bucket["errors"] += 1
-            message = payload.get("message") or payload.get("kind") or "ошибка без описания"
-            buffer.errors.append({"at": local.isoformat(timespec="seconds"), "msg": str(message)})
 
         elif event.type == "tokens_used":
             bucket["tokensIn"] += int(_number(payload.get("tokens_in")))
@@ -159,23 +189,92 @@ def _collect(events: list[Event]) -> dict[int, _AgentBuffer]:
     return buffers
 
 
-def _periods(users_by_day: dict[date, Counter], last_day: date, depth: int) -> dict[str, dict]:
-    """Уникальные и повторные клиенты за 1 / 7 / 30 / 90 дней.
+def _fetch_daily(
+    db: Session, agent_ids: list[int], first_day: date, last_day: date
+) -> dict[int, dict[date, DailyStat]]:
+    """Готовые сутки из агрегата: агент → день → строка."""
+    rows = db.execute(
+        select(DailyStat).where(
+            DailyStat.agent_id.in_(agent_ids),
+            DailyStat.day >= first_day,
+            DailyStat.day <= last_day,
+        )
+    ).scalars()
 
-    Складывать дневные значения нельзя: один и тот же человек, заходивший три дня
-    подряд, — это один уникальный клиент за неделю, а не три.
+    result: dict[int, dict[date, DailyStat]] = defaultdict(dict)
+    for row in rows:
+        result[row.agent_id][row.day] = row
+    return result
+
+
+def _fetch_today(db: Session, agent_ids: list[int], today: date) -> dict[int, _AgentBuffer]:
+    """События сегодняшних местных суток — единственное, что считается на лету."""
+    start, end = day_bounds(today)
+    events = db.execute(
+        select(Event)
+        .where(Event.agent_id.in_(agent_ids), Event.occurred_at >= start, Event.occurred_at < end)
+        .order_by(Event.occurred_at)
+    ).scalars()
+    return _collect(list(events))
+
+
+def _fetch_periods(
+    db: Session, agent_ids: list[int], last_day: date, depth: int
+) -> dict[int, dict[str, dict]]:
+    """Уникальные и повторные клиенты за 1 / 7 / 30 / 90 дней — по одному запросу на период.
+
+    Группировка живёт в базе: наружу едет строка на пару «агент + клиент», а не
+    все события за квартал. Считать это из `daily_stats` нельзя — суточные
+    уникальные не складываются.
     """
-    result: dict[str, dict] = {}
+    result: dict[int, dict[str, dict]] = {
+        agent_id: {str(period): {"users": 0, "repeat": 0} for period in PERIODS}
+        for agent_id in agent_ids
+    }
+
     for period in PERIODS:
         window = min(period, depth)
-        first_day = last_day - timedelta(days=window - 1)
-        total: Counter = Counter()
-        for day, counter in users_by_day.items():
-            if first_day <= day <= last_day:
-                total.update(counter)
-        repeat = sum(1 for count in total.values() if count > 1)
-        result[str(period)] = {"users": len(total), "repeat": repeat}
+        start, _ = day_bounds(last_day - timedelta(days=window - 1))
+        _, end = day_bounds(last_day)
+
+        rows = db.execute(
+            select(Event.agent_id, Event.external_user_id, func.count())
+            .where(
+                Event.agent_id.in_(agent_ids),
+                Event.type == "operation_completed",
+                Event.external_user_id.is_not(None),
+                Event.occurred_at >= start,
+                Event.occurred_at < end,
+            )
+            .group_by(Event.agent_id, Event.external_user_id)
+        ).all()
+
+        for agent_id, _user, count in rows:
+            bucket = result[agent_id][str(period)]
+            bucket["users"] += 1
+            if count > 1:
+                bucket["repeat"] += 1
+
     return result
+
+
+def _fetch_errors(db: Session, agent_id: int, since: datetime) -> list[dict]:
+    """Последние ошибки агента: аудит идёт по сырому логу, в агрегате текста нет."""
+    rows = db.execute(
+        select(Event)
+        .where(Event.agent_id == agent_id, Event.type == "error", Event.occurred_at >= since)
+        .order_by(Event.occurred_at.desc())
+        .limit(ERROR_LOG_LIMIT)
+    ).scalars()
+
+    log = []
+    for event in rows:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        message = payload.get("message") or payload.get("kind") or "ошибка без описания"
+        log.append(
+            {"at": _local(event.occurred_at).isoformat(timespec="seconds"), "msg": str(message)}
+        )
+    return log
 
 
 def _minutes_since(moment: datetime | None, now: datetime) -> int | None:
@@ -207,34 +306,46 @@ def build_snapshot(
     for client in clients:
         agents.extend(sorted(client.agents, key=lambda a: (a.name, a.id)))
 
-    events: list[Event] = []
-    if agents:
-        # запас в сутки по краям: смещение часового пояса сдвигает границу дня
-        since = datetime.combine(first_day, time.min) - timedelta(minutes=TZ_OFFSET_MIN)
-        events = (
-            db.query(Event)
-            .filter(Event.agent_id.in_([a.id for a in agents]), Event.occurred_at >= since)
-            .order_by(Event.occurred_at)
-            .all()
-        )
+    agent_ids = [agent.id for agent in agents]
+    daily: dict[int, dict[date, DailyStat]] = {}
+    today_buffers: dict[int, _AgentBuffer] = {}
+    periods: dict[int, dict[str, dict]] = {}
+    if agent_ids:
+        # вчера и раньше — из агрегата, сегодня — по событиям
+        daily = _fetch_daily(db, agent_ids, first_day, last_day - timedelta(days=1))
+        today_buffers = _fetch_today(db, agent_ids, last_day)
+        periods = _fetch_periods(db, agent_ids, last_day, days)
 
-    buffers = _collect(events)
     calendar = [first_day + timedelta(days=offset) for offset in range(days)]
+    since, _ = day_bounds(first_day)
 
     agents_out: dict[str, dict] = {}
     for agent in agents:
-        buffer = buffers.get(agent.id) or _AgentBuffer()
+        rows = daily.get(agent.id) or {}
+        buffer = today_buffers.get(agent.id) or _AgentBuffer()
+
+        hours = [0] * 24
+        for row in rows.values():
+            stored = row.hours if isinstance(row.hours, list) else []
+            for index, count in enumerate(stored[:24]):
+                hours[index] += int(count or 0)
+        for index, count in enumerate(buffer.hours):
+            hours[index] += count
 
         series = []
         for day in calendar:
-            bucket = buffer.days.get(day)
-            if bucket is None:
-                bucket = _empty_day(day)
+            if day == last_day:
+                bucket = buffer.days.get(day)
+                if bucket is None:
+                    bucket = _empty_day(day)
+                else:
+                    counter = buffer.users.get(day) or Counter()
+                    bucket["users"] = len(counter)
+                    bucket["repeatUsers"] = sum(1 for count in counter.values() if count > 1)
+                    bucket["cost"] = round(bucket["cost"], 4)
             else:
-                counter = buffer.users.get(day) or Counter()
-                bucket["users"] = len(counter)
-                bucket["repeatUsers"] = sum(1 for count in counter.values() if count > 1)
-                bucket["cost"] = round(bucket["cost"], 4)
+                row = rows.get(day)
+                bucket = _day_from_row(row) if row is not None else _empty_day(day)
             if not internal:
                 bucket = {k: v for k, v in bucket.items() if k not in ("tokensIn", "tokensOut", "cost")}
             series.append(bucket)
@@ -246,12 +357,13 @@ def build_snapshot(
             "clientId": str(agent.client_id),
             "lastSeenMin": _minutes_since(agent.last_seen, now),
             "days": series,
-            "hours": buffer.hours,
-            "periods": _periods(buffer.users, last_day, days),
+            "hours": hours,
+            "periods": periods.get(agent.id)
+            or {str(period): {"users": 0, "repeat": 0} for period in PERIODS},
         }
         if internal:
             item["apiKey"] = agent.api_key
-            item["errorLog"] = sorted(buffer.errors, key=lambda e: e["at"], reverse=True)[:ERROR_LOG_LIMIT]
+            item["errorLog"] = _fetch_errors(db, agent.id, since)
         agents_out[item["id"]] = item
 
     clients_out: dict[str, dict] = {}

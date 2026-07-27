@@ -10,6 +10,7 @@ from datetime import date, datetime, timezone
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Date,
     DateTime,
     ForeignKey,
@@ -128,6 +129,12 @@ class Event(Base):
     type: Mapped[str] = mapped_column(String(40), nullable=False)
     payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
+    # копия payload.external_user_id отдельной колонкой: уникальных клиентов за
+    # неделю и месяц нельзя сложить из суточных агрегатов (один человек, писавший
+    # три дня подряд, — один уникальный), их всегда считает distinct по событиям,
+    # а по JSON-полю такой запрос базе не по силам
+    external_user_id: Mapped[str | None] = mapped_column(String(200))
+
     # когда событие произошло у бота; created_at — когда доехало до нас
     occurred_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
@@ -138,6 +145,8 @@ class Event(Base):
         # выборка «события агента за период» — основной запрос агрегации и аудита
         Index("ix_events_agent_occurred", "agent_id", "occurred_at"),
         Index("ix_events_type_occurred", "type", "occurred_at"),
+        # distinct-подсчёт уникальных клиентов за период идёт целиком по индексу
+        Index("ix_events_agent_user", "agent_id", "external_user_id", "occurred_at"),
     )
 
     def __repr__(self) -> str:
@@ -145,7 +154,10 @@ class Event(Base):
 
 
 class DailyStat(Base):
-    """Сутки работы одного агента в готовом виде — источник цифр для дашбордов."""
+    """Сутки работы одного агента в готовом виде — источник цифр для дашбордов.
+
+    Сутки местные (см. `TZ_OFFSET_MIN`), а не UTC: пользователь смотрит на свой день.
+    """
 
     __tablename__ = "daily_stats"
 
@@ -163,9 +175,15 @@ class DailyStat(Base):
     escalated: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     errors: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
-    # скорость, в миллисекундах
-    avg_reply_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    avg_wait_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # скорость: суммы, а не средние. Среднее за неделю — не среднее из средних по
+    # дням: день с тремя обращениями весит столько же, сколько день с тремя сотнями.
+    # Сумма складывается по любому периоду и делится на его ops.
+    reply_sum_ms: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    wait_sum_ms: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+
+    # 24 корзины «сколько обращений в этот час» — гистограмма нагрузки на дашборде.
+    # Лежит в агрегате, иначе часы пик пришлось бы считать по сырому логу за 90 дней.
+    hours: Mapped[list[int]] = mapped_column(JSON, nullable=False, default=list)
 
     # расход — только для агентства
     tokens_in: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

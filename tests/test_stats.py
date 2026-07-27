@@ -1,8 +1,11 @@
-"""Снимок для дашбордов: цифры на страницах считаются из сырых событий.
+"""Снимок для дашбордов: цифры на страницах.
 
 Проверяем то, что раньше сверялось глазами: суммы за день совпадают с событиями,
 уникальные клиенты за период — честный distinct, а в кабинете клиента нет ни токенов,
 ни себестоимости, ни ключей.
+
+Здесь почти всё про сегодняшний день — его снимок считает на лету по событиям.
+Прошлые дни он берёт из агрегата, это отдельный файл `test_rollup.py`.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -22,11 +25,14 @@ def _now() -> datetime:
 
 def _add(db, agent, kind, payload, days_ago=0):
     """Событие в прошлом. Сдвиг ровно на сутки — местная дата уезжает на столько же."""
+    external_id = payload.get("external_user_id")
     db.add(
         Event(
             agent_id=agent.id,
             type=kind,
             payload=payload,
+            # то же, что делает роутер приёма: копия в колонку, по ней идёт distinct
+            external_user_id=str(external_id) if external_id is not None else None,
             occurred_at=_now() - timedelta(days=days_ago),
         )
     )
@@ -241,7 +247,7 @@ def test_days_out_of_range_422(client, days):
 
 
 def test_build_snapshot_direct(db, agent):
-    """Тот же расчёт без HTTP — им же будет пользоваться агрегация на этапе 7."""
+    """Тот же расчёт без HTTP — так его дёргают скрипты и тесты агрегации."""
     _operation(db, agent)
     snapshot = build_snapshot(db, days=7, internal=False)
     assert snapshot["scope"] == "admin"          # слой задаётся отдельно от выборки

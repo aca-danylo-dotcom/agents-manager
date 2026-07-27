@@ -9,6 +9,11 @@ _TMP_DB = Path(tempfile.mkdtemp(prefix="agent-stats-tests-")) / "test.db"
 os.environ["DATABASE_URL"] = f"sqlite:///{_TMP_DB}"
 os.environ["DB_PATH"] = str(_TMP_DB)
 
+# ночная агрегация в тестах не нужна: свёртку тесты вызывают сами и проверяют
+# результат, а фоновый планировщик только мешал бы — он бы дописывал строки
+# посреди чужих проверок
+os.environ["ROLLUP_ENABLED"] = "0"
+
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
