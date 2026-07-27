@@ -1,8 +1,9 @@
 """FastAPI-приложение: отдаёт страницы дашборда и статику, принимает события от ботов.
 
 Цифры на страницах пока считает `mock-data.js` в браузере: реальные данные из БД
-подключаются на этапе 6, вход по логину — на этапе 9. Приём событий (`/api/v1/events`)
-защищён ключом агента и работает уже сейчас.
+подключаются на этапе 6, вход по логину — на этапе 9. Уже работают по-настоящему:
+приём событий (`/api/v1/events`, ключ агента) и управление клиентами и агентами
+(`/api/v1/admin/...`, пока без проверки прав — сервер не должен смотреть наружу).
 
 Про адреса. Вёрстка этапа 2 остаётся самодостаточной: те же файлы лежат на GitHub Pages
 и открываются двойным кликом, поэтому ссылки внутри них — относительные имена файлов, а
@@ -19,12 +20,14 @@ from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
 
 from app.config import BASE_DIR, DEBUG, STATIC_DIR, TEMPLATES_DIR
-from app.routers import events
+from app.routers import admin, events
 
 app = FastAPI(title="Agent Stats", debug=DEBUG)
 
 # приём событий от ботов
 app.include_router(events.router)
+# управление клиентами и агентами
+app.include_router(admin.router)
 
 # статика лежит там же, где её ищет вёрстка
 app.mount("/web/static", StaticFiles(directory=STATIC_DIR), name="static")
