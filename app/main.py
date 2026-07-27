@@ -87,7 +87,7 @@ def _add_page_route(filename: str, short_url: str) -> None:
 
     @app.get(short_url, include_in_schema=False, name=f"short_{filename}")
     def redirect(request: Request, _name: str = filename):
-        # параметры адреса (?c=vympel, ?a=consultant&from=overview) должны доехать
+        # параметры адреса (?c=vympel, ?a=gym&from=overview) должны доехать
         query = f"?{request.url.query}" if request.url.query else ""
         return RedirectResponse(f"/web/templates/{_name}{query}")
 

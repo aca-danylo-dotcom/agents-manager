@@ -9,9 +9,10 @@
 
 * **прошедшие дни** — из `daily_stats`, их сворачивает `app/rollup.py`. Сутки не
   меняются задним числом, пересчитывать их на каждый заход незачем;
-* **сегодня** — считается на лету по событиям одних суток: день ещё идёт, и
-  дашборд должен показывать свежее число, а не вчерашний слепок;
-* **уникальные клиенты за 7/30/90 дней** — отдельным запросом с `distinct`.
+* **сегодня** — считается на лету по событиям одних суток тем же `DayBucket`, что
+  и ночная свёртка: день ещё идёт, и дашборд должен показывать свежее число, а не
+  вчерашний слепок, но правила счёта на полуночной границе меняться не должны;
+* **уникальные клиенты за 7/30/90 дней** — отдельным запросом по событиям.
   Их нельзя сложить из суточных: человек, писавший три дня подряд, — это один
   уникальный клиент за неделю, а не три;
 * **лог ошибок** — по сырым `events`: это аудит, там нужен текст, а не счётчик.
@@ -27,12 +28,12 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import OFFLINE_AFTER_MIN, TZ_OFFSET_MIN
 from app.models import Agent, Client, DailyStat, Event, utcnow
-from app.rollup import day_bounds
+from app.rollup import DayBucket, Sessions, day_bounds, prime_window
 
 # глубина истории по умолчанию — столько же, сколько было в тестовых данных
 DEFAULT_DAYS = 90
@@ -63,37 +64,12 @@ def _ru_date(moment: datetime | None) -> str | None:
     return f"{local.day} {MONTHS_RU[local.month - 1]} {local.year}"
 
 
-def _parse_moment(raw: object) -> datetime | None:
-    """Время из payload: бот прислал ISO-строку, схема события уже привела её к UTC."""
-    if isinstance(raw, datetime):
-        return raw
-    if isinstance(raw, str) and raw:
-        try:
-            return datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None)
-        except ValueError:
-            return None
-    return None
-
-
-def _number(raw: object) -> float:
-    """Число из payload: бот может прислать строку или мусор — метрика не должна падать."""
-    if isinstance(raw, bool):
-        return 0.0
-    if isinstance(raw, (int, float)):
-        return float(raw)
-    if isinstance(raw, str):
-        try:
-            return float(raw)
-        except ValueError:
-            return 0.0
-    return 0.0
-
-
 def _empty_day(day: date) -> dict:
     """День без событий — не пропуск в ряду, а честный ноль: иначе рвутся графики."""
     return {
         "date": day.isoformat(),
         "ops": 0,
+        "messages": 0,
         "automated": 0,
         "users": 0,
         "repeatUsers": 0,
@@ -103,6 +79,7 @@ def _empty_day(day: date) -> dict:
         "tokensOut": 0,
         "cost": 0.0,
         "errors": 0,
+        "goals": {},
     }
 
 
@@ -111,6 +88,7 @@ def _day_from_row(row: DailyStat) -> dict:
     return {
         "date": row.day.isoformat(),
         "ops": row.ops,
+        "messages": row.messages,
         "automated": row.automated,
         "users": row.unique_users,
         "repeatUsers": row.repeat_users,
@@ -120,73 +98,31 @@ def _day_from_row(row: DailyStat) -> dict:
         "tokensOut": row.tokens_out,
         "cost": float(row.cost or 0),
         "errors": row.errors,
+        "goals": dict(row.goals or {}),
     }
 
 
-class _AgentBuffer:
-    """Копилка по одному агенту: заполняется за один проход по его событиям."""
+def _day_from_bucket(bucket: DayBucket, day: date) -> dict:
+    """Копилка сегодняшних суток → день в том же формате, что и строка агрегата.
 
-    def __init__(self) -> None:
-        self.days: dict[date, dict] = {}
-        # день → сколько операций у каждого внешнего пользователя
-        self.users: dict[date, Counter] = defaultdict(Counter)
-        self.hours = [0] * 24
-
-    def day(self, day: date) -> dict:
-        bucket = self.days.get(day)
-        if bucket is None:
-            bucket = self.days[day] = _empty_day(day)
-        return bucket
-
-
-def _collect(events: list[Event]) -> dict[int, _AgentBuffer]:
-    """Разложить сырые события по агентам и дням. Один проход, без запросов в базу.
-
-    Правила счёта повторяют `app/rollup.py`: сюда попадает только сегодняшний день,
-    и он должен считаться так же, как вчерашний в агрегате, — иначе на полуночной
-    границе цифры дёрнутся.
+    Считает ровно тот же `DayBucket`, что и ночная свёртка: иначе на полуночной
+    границе цифры дёргались бы — вчера по одним правилам, сегодня по другим.
     """
-    buffers: dict[int, _AgentBuffer] = defaultdict(_AgentBuffer)
-
-    for event in events:
-        buffer = buffers[event.agent_id]
-        local = _local(event.occurred_at)
-        day = local.date()
-        bucket = buffer.day(day)
-        payload = event.payload if isinstance(event.payload, dict) else {}
-
-        if event.type == "operation_completed":
-            bucket["ops"] += 1
-            if payload.get("result") != "escalated":
-                bucket["automated"] += 1
-            buffer.hours[local.hour] += 1
-
-            external_id = event.external_user_id
-            if external_id is None:
-                external_id = payload.get("external_user_id")
-            if external_id is not None:
-                buffer.users[day][str(external_id)] += 1
-
-            started = _parse_moment(payload.get("started_at"))
-            responded = _parse_moment(payload.get("responded_at"))
-            reply_ms = 0.0
-            if started and responded and responded >= started:
-                reply_ms = (responded - started).total_seconds() * 1000
-            bucket["replySum"] += reply_ms
-            # время ожидания глазами пользователя: бот присылает его отдельно,
-            # когда оно отличается от времени ответа модели (очередь, ретраи)
-            wait_ms = _number(payload.get("wait_ms")) if "wait_ms" in payload else reply_ms
-            bucket["waitSum"] += wait_ms
-
-        elif event.type == "error":
-            bucket["errors"] += 1
-
-        elif event.type == "tokens_used":
-            bucket["tokensIn"] += int(_number(payload.get("tokens_in")))
-            bucket["tokensOut"] += int(_number(payload.get("tokens_out")))
-            bucket["cost"] += _number(payload.get("cost"))
-
-    return buffers
+    return {
+        "date": day.isoformat(),
+        "ops": bucket.ops,
+        "messages": bucket.messages,
+        "automated": bucket.automated,
+        "users": len(bucket.users),
+        "repeatUsers": sum(1 for count in bucket.users.values() if count > 1),
+        "replySum": bucket.reply_sum_ms,
+        "waitSum": bucket.wait_sum_ms,
+        "tokensIn": bucket.tokens_in,
+        "tokensOut": bucket.tokens_out,
+        "cost": round(bucket.cost, 4),
+        "errors": bucket.errors,
+        "goals": dict(bucket.goals),
+    }
 
 
 def _fetch_daily(
@@ -207,53 +143,85 @@ def _fetch_daily(
     return result
 
 
-def _fetch_today(db: Session, agent_ids: list[int], today: date) -> dict[int, _AgentBuffer]:
-    """События сегодняшних местных суток — единственное, что считается на лету."""
+def _fetch_today(db: Session, agent_ids: list[int], today: date) -> dict[int, DayBucket]:
+    """События сегодняшних местных суток — единственное, что считается на лету.
+
+    Хвост предыдущих суток (`prime_window`) поднимается вместе с ними: без него
+    разговор, начатый вчера под полночь, посчитался бы сегодня заново.
+    """
     start, end = day_bounds(today)
     events = db.execute(
         select(Event)
-        .where(Event.agent_id.in_(agent_ids), Event.occurred_at >= start, Event.occurred_at < end)
-        .order_by(Event.occurred_at)
+        .where(
+            Event.agent_id.in_(agent_ids),
+            Event.occurred_at >= prime_window(start),
+            Event.occurred_at < end,
+        )
+        .order_by(Event.occurred_at, Event.id)
     ).scalars()
-    return _collect(list(events))
+
+    buckets: dict[int, DayBucket] = defaultdict(DayBucket)
+    for event in events:
+        buckets[event.agent_id].add(event, counted=event.occurred_at >= start)
+    return buckets
 
 
 def _fetch_periods(
     db: Session, agent_ids: list[int], last_day: date, depth: int
 ) -> dict[int, dict[str, dict]]:
-    """Уникальные и повторные клиенты за 1 / 7 / 30 / 90 дней — по одному запросу на период.
+    """Уникальные и повторные клиенты за 1 / 7 / 30 / 90 дней.
 
-    Группировка живёт в базе: наружу едет строка на пару «агент + клиент», а не
-    все события за квартал. Считать это из `daily_stats` нельзя — суточные
-    уникальные не складываются.
+    «Вернулся» — тот, у кого за период больше одного разговора, поэтому одним
+    `count(*)` в базе не обойтись: пять реплик за один вечер — это один разговор,
+    а не пять. Границы разговоров считаются здесь же, за один проход по времени.
+
+    Из базы едут три колонки, а не события целиком: JSON-payload для этого счёта
+    не нужен, а он и есть самое тяжёлое в строке. Считать из `daily_stats` нельзя —
+    суточные уникальные не складываются: писавший три дня подряд за неделю один.
     """
     result: dict[int, dict[str, dict]] = {
         agent_id: {str(period): {"users": 0, "repeat": 0} for period in PERIODS}
         for agent_id in agent_ids
     }
 
+    window = min(max(PERIODS), depth)
+    start, _ = day_bounds(last_day - timedelta(days=window - 1))
+    _, end = day_bounds(last_day)
+
+    rows = db.execute(
+        select(Event.agent_id, Event.external_user_id, Event.occurred_at)
+        .where(
+            Event.agent_id.in_(agent_ids),
+            Event.type == "operation_completed",
+            Event.external_user_id.is_not(None),
+            Event.occurred_at >= start,
+            Event.occurred_at < end,
+        )
+        .order_by(Event.occurred_at, Event.id)
+    ).all()
+
+    # у каждого периода свой отсчёт разговоров: одно и то же сообщение попадает
+    # и в «за неделю», и в «за месяц», но границу разговора каждый видит свою
+    trackers = {period: Sessions() for period in PERIODS}
+    talks: dict[int, dict[int, Counter]] = {
+        agent_id: {period: Counter() for period in PERIODS} for agent_id in agent_ids
+    }
+
     for period in PERIODS:
-        window = min(period, depth)
-        start, _ = day_bounds(last_day - timedelta(days=window - 1))
-        _, end = day_bounds(last_day)
+        period_start, _ = day_bounds(last_day - timedelta(days=min(period, depth) - 1))
+        tracker = trackers[period]
+        for agent_id, user, occurred_at in rows:
+            if occurred_at < period_start:
+                continue
+            # разговоры разных агентов не склеиваются даже у одного человека
+            if tracker.is_new(f"{agent_id}:{user}", occurred_at):
+                talks[agent_id][period][user] += 1
 
-        rows = db.execute(
-            select(Event.agent_id, Event.external_user_id, func.count())
-            .where(
-                Event.agent_id.in_(agent_ids),
-                Event.type == "operation_completed",
-                Event.external_user_id.is_not(None),
-                Event.occurred_at >= start,
-                Event.occurred_at < end,
-            )
-            .group_by(Event.agent_id, Event.external_user_id)
-        ).all()
-
-        for agent_id, _user, count in rows:
+    for agent_id, per_period in talks.items():
+        for period, counter in per_period.items():
             bucket = result[agent_id][str(period)]
-            bucket["users"] += 1
-            if count > 1:
-                bucket["repeat"] += 1
+            bucket["users"] = len(counter)
+            bucket["repeat"] = sum(1 for count in counter.values() if count > 1)
 
     return result
 
@@ -308,12 +276,12 @@ def build_snapshot(
 
     agent_ids = [agent.id for agent in agents]
     daily: dict[int, dict[date, DailyStat]] = {}
-    today_buffers: dict[int, _AgentBuffer] = {}
+    today_buckets: dict[int, DayBucket] = {}
     periods: dict[int, dict[str, dict]] = {}
     if agent_ids:
         # вчера и раньше — из агрегата, сегодня — по событиям
         daily = _fetch_daily(db, agent_ids, first_day, last_day - timedelta(days=1))
-        today_buffers = _fetch_today(db, agent_ids, last_day)
+        today_buckets = _fetch_today(db, agent_ids, last_day)
         periods = _fetch_periods(db, agent_ids, last_day, days)
 
     calendar = [first_day + timedelta(days=offset) for offset in range(days)]
@@ -322,27 +290,20 @@ def build_snapshot(
     agents_out: dict[str, dict] = {}
     for agent in agents:
         rows = daily.get(agent.id) or {}
-        buffer = today_buffers.get(agent.id) or _AgentBuffer()
+        today_bucket = today_buckets.get(agent.id) or DayBucket()
 
         hours = [0] * 24
         for row in rows.values():
             stored = row.hours if isinstance(row.hours, list) else []
             for index, count in enumerate(stored[:24]):
                 hours[index] += int(count or 0)
-        for index, count in enumerate(buffer.hours):
+        for index, count in enumerate(today_bucket.hours):
             hours[index] += count
 
         series = []
         for day in calendar:
             if day == last_day:
-                bucket = buffer.days.get(day)
-                if bucket is None:
-                    bucket = _empty_day(day)
-                else:
-                    counter = buffer.users.get(day) or Counter()
-                    bucket["users"] = len(counter)
-                    bucket["repeatUsers"] = sum(1 for count in counter.values() if count > 1)
-                    bucket["cost"] = round(bucket["cost"], 4)
+                bucket = _day_from_bucket(today_bucket, day)
             else:
                 row = rows.get(day)
                 bucket = _day_from_row(row) if row is not None else _empty_day(day)

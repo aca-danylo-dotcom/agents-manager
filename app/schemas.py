@@ -1,8 +1,9 @@
 """Схемы входящих событий.
 
-Три типа из плана. Поля, специфичные для типа, лежат в `payload`; неизвестные поля
-не отбрасываются и не роняют запрос — так протокол расширяется без миграций и без
-одновременного обновления всех ботов.
+Четыре типа: три из плана плюс `goal_reached` — результат, до которого бот довёл
+дело (запись на тренировку, отмена, перенос). Поля, специфичные для типа, лежат в
+`payload`; неизвестные поля не отбрасываются и не роняют запрос — так протокол
+расширяется без миграций и без одновременного обновления всех ботов.
 """
 
 from datetime import datetime, timezone
@@ -51,6 +52,18 @@ class TokensPayload(_Payload):
     provider: str | None = Field(default=None, max_length=50)
 
 
+class GoalPayload(_Payload):
+    """Бот довёл дело до результата: записал, отменил, перенёс.
+
+    `goal` — свободная строка, у каждого бота свой набор. Дашборд показывает те,
+    что знает по имени, остальные просто складывает — так новый бот со своими
+    целями не требует ни миграции, ни правки сервера.
+    """
+
+    goal: str = Field(min_length=1, max_length=50)
+    external_user_id: str | None = Field(default=None, max_length=200)
+
+
 class _Event(BaseModel):
     """Конверт события. `occurred_at` — время у бота; пустое означает «сейчас»."""
 
@@ -77,8 +90,13 @@ class TokensEvent(_Event):
     payload: TokensPayload
 
 
+class GoalEvent(_Event):
+    type: Literal["goal_reached"]
+    payload: GoalPayload
+
+
 EventIn = Annotated[
-    Union[OperationEvent, ErrorEvent, TokensEvent],
+    Union[OperationEvent, ErrorEvent, TokensEvent, GoalEvent],
     Field(discriminator="type"),
 ]
 

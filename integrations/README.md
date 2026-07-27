@@ -16,7 +16,7 @@ AGENT_STATS_KEY=as_xxxxxxxx
 3. В коде бота:
 
 ```python
-from report_event import report_operation, report_error, report_tokens
+from report_event import report_operation, report_error, report_tokens, report_goal
 
 # после ответа пользователю
 report_operation(external_user_id=message.from_user.id,
@@ -28,11 +28,22 @@ report_error("openai_timeout", str(error))
 # после вызова модели
 report_tokens(tokens_in=usage.input_tokens, tokens_out=usage.output_tokens,
               cost=0.0012, provider="openai")
+
+# бот довёл клиента до результата — записал, закрыл лид, решил вопрос
+report_goal("booking", message.from_user.id)
 ```
 
 Вызовы ничего не ждут и ничего не роняют: сайт статистики недоступен — в логе бота появится
 предупреждение, и всё. Без `AGENT_STATS_KEY` функции молча ничего не делают, поэтому файл
 можно добавить в бота заранее.
+
+`report_operation` шлётся **на каждый ответ бота** — считать, сколько из них сложилось в одно
+обращение, дело сервера: подряд идущие сообщения одного клиента склеиваются в разговор, пока
+пауза между ними меньше `SESSION_GAP_MIN` (по умолчанию час). Боту про это знать не нужно.
+
+`report_goal` — противоположный случай: его шлют **только по факту результата**, не на каждый
+шаг. Имя цели держите одинаковым от раза к разу (`booking`, `cancel`, `reschedule`) — по нему
+цели складываются в дашборде, и опечатка заведёт вторую колонку.
 
 ## Где это уже стоит
 
@@ -43,6 +54,7 @@ report_tokens(tokens_in=usage.input_tokens, tokens_out=usage.output_tokens,
 | `handlers/client.py`, `_run_and_reply` | `operation_completed` после ответа ИИ (`automated`); при падении агента — `error` + операция с `escalated` |
 | `handlers/subscriptions.py` | «Цены», заморозка, разморозка — `automated`; «Я оплатил» (подтверждает тренер) — `escalated` |
 | `services/ai.py` | `tokens_used` после каждого запроса к модели; `error` на сорванном инструменте и превышении лимита шагов |
+| `services/ai_tools.py` | `goal_reached` после удачного `book_session` (`booking`), `cancel_session` (`cancel`), `reschedule_session` (`reschedule`) |
 
 Два решения, которые стоит повторять в других ботах:
 

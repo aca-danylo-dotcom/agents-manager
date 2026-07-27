@@ -165,19 +165,27 @@ class DailyStat(Base):
     agent_id: Mapped[int] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"), nullable=False)
     day: Mapped[date] = mapped_column(Date, nullable=False)
 
-    # нагрузка
+    # нагрузка. ops — разговоры (серии сообщений одного клиента, см. SESSION_GAP_MIN),
+    # messages — сами сообщения. Разговор — то, что заменило живого оператора, по нему
+    # считается экономия; сообщения нужны для средней скорости ответа.
     ops: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    messages: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     unique_users: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     repeat_users: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
-    # как закрывались обращения
+    # как закрывались обращения (счёт по разговорам: одна эскалация внутри —
+    # весь разговор escalated, бот его сам не закрыл)
     automated: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     escalated: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     errors: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
+    # достигнутые цели: {"booking": 3, "cancel": 1}. Словарём, а не колонкой на
+    # каждую цель — у разных ботов они разные, и новая не потребует миграции
+    goals: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+
     # скорость: суммы, а не средние. Среднее за неделю — не среднее из средних по
     # дням: день с тремя обращениями весит столько же, сколько день с тремя сотнями.
-    # Сумма складывается по любому периоду и делится на его ops.
+    # Сумма складывается по любому периоду и делится на его messages.
     reply_sum_ms: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     wait_sum_ms: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
 

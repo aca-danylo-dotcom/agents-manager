@@ -132,4 +132,27 @@ def report_tokens(
     )
 
 
-__all__ = ["enabled", "report_event", "report_operation", "report_error", "report_tokens"]
+def report_goal(goal: str, external_user_id: str | int | None = None, **extra: Any) -> None:
+    """Цель достигнута: клиента записали, лид закрыт, вопрос решён.
+
+    `goal` — короткое имя, одинаковое от раза к разу (`booking`, `cancel`,
+    `reschedule`): по нему цели складываются в дашборде.
+    """
+    report_event(
+        "goal_reached",
+        {
+            "goal": goal,
+            "external_user_id": None if external_user_id is None else str(external_user_id),
+            **extra,
+        },
+    )
+
+
+__all__ = [
+    "enabled",
+    "report_event",
+    "report_operation",
+    "report_error",
+    "report_tokens",
+    "report_goal",
+]

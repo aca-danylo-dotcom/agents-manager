@@ -15,13 +15,18 @@ class DayStats(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     date: str = Field(description="день в формате YYYY-MM-DD, местное время")
-    ops: int = Field(description="операций за день")
+    ops: int = Field(description="обращений (разговоров) за день")
+    messages: int = Field(description="сообщений в этих разговорах — по ним считаются средние")
     automated: int = Field(description="из них закрыто без человека")
     users: int = Field(description="уникальных пользователей за день")
     repeatUsers: int = Field(description="из них обращались больше одного раза")
     replySum: float = Field(description="сумма времени ответа модели, мс")
     waitSum: float = Field(description="сумма времени ожидания пользователем, мс")
     errors: int = Field(description="ошибок за день")
+    goals: dict[str, int] = Field(
+        default_factory=dict,
+        description="достигнутые цели за день: имя цели → сколько раз (booking, cancel, ...)",
+    )
 
     tokensIn: int | None = Field(default=None, description="только для агентства")
     tokensOut: int | None = Field(default=None, description="только для агентства")

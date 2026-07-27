@@ -58,6 +58,20 @@ def test_error_and_tokens_saved(client, db, agent, auth):
     assert saved["tokens_used"]["cost"] == 0.0042
 
 
+def test_goal_saved(client, db, agent, auth):
+    """Цель — отдельное событие: бот шлёт его, когда довёл клиента до результата."""
+    body = {"type": "goal_reached", "payload": {"goal": "booking", "external_user_id": "42"}}
+    event_id = client.post(URL, json=body, headers=auth).json()["event_id"]
+
+    row = db.get(Event, event_id)
+    assert row.type == "goal_reached"
+    assert row.payload["goal"] == "booking"
+    assert row.external_user_id == "42"     # копия в колонку, как у операций
+
+    # имя цели обязательно: пустое склеило бы в дашборде безымянную кучу
+    assert client.post(URL, json={"type": "goal_reached", "payload": {}}, headers=auth).status_code == 422
+
+
 def test_last_seen_updated(client, db, agent, auth):
     assert agent.last_seen is None
     client.post(URL, json=OPERATION, headers=auth)

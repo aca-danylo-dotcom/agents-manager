@@ -15,6 +15,9 @@
   можно сколько угодно раз, в том числе после того, как опоздавшие события доехали.
 * **Сегодняшний день сюда не попадает** — он ещё не закончился и меняется каждую
   минуту. Его `app/stats.py` считает на лету по событиям одних суток; это дёшево.
+* **Обращение — это разговор, а не сообщение.** Бот шлёт событие на каждый свой
+  ответ, но шесть реплик подряд — одно обращение. Склейка живёт в `Sessions`,
+  её же импортирует `app/stats.py`, чтобы «сегодня» считалось теми же правилами.
 
 Правила счёта повторяют `app/stats.py` один в один — иначе цифры разъехались бы на
 границе «вчера из агрегата, сегодня на лету».
@@ -28,10 +31,19 @@ from datetime import date, datetime, time, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.config import TZ_OFFSET_MIN
+from app.config import SESSION_GAP_MIN, TZ_OFFSET_MIN
 from app.models import Agent, DailyStat, Event, utcnow
 
-__all__ = ["day_bounds", "local_today", "rollup_day", "rollup_range", "backfill"]
+__all__ = [
+    "DayBucket",
+    "Sessions",
+    "day_bounds",
+    "local_today",
+    "prime_window",
+    "rollup_day",
+    "rollup_range",
+    "backfill",
+]
 
 
 def local_today(now: datetime | None = None) -> date:
@@ -72,13 +84,52 @@ def _number(raw: object) -> float:
     return 0.0
 
 
-class _Bucket:
-    """Копилка на один день одного агента."""
+SESSION_GAP = timedelta(minutes=SESSION_GAP_MIN)
+
+
+def prime_window(day_start: datetime) -> datetime:
+    """С какого момента подтягивать хвост предыдущих суток.
+
+    Разговор, начавшийся вчера в 23:40, продолжается сегодня в 00:05 — и это всё
+    ещё одно обращение. Не заглянув на `SESSION_GAP` назад, мы бы записали его
+    вторым: каждая полночь давала бы лишнее обращение на каждом активном клиенте.
+    """
+    return day_start - SESSION_GAP
+
+
+def _user_key(event: Event, payload: dict) -> str | None:
+    """Кто написал. None — бот не прислал идентификатор, склеивать не с чем."""
+    external_id = event.external_user_id
+    if external_id is None:
+        external_id = payload.get("external_user_id")
+    return str(external_id) if external_id is not None else None
+
+
+class Sessions:
+    """Кто когда писал в последний раз — по этому и определяется граница разговора."""
 
     def __init__(self) -> None:
-        self.ops = 0
-        self.automated = 0
-        self.escalated = 0
+        self._last: dict[str, datetime] = {}
+
+    def is_new(self, key: str | None, moment: datetime) -> bool:
+        """True, если событие открывает новый разговор. Порядок вызовов — хронологический."""
+        if key is None:
+            # неизвестный отправитель: приклеить не к чему, считаем отдельным обращением
+            return True
+        previous = self._last.get(key)
+        self._last[key] = moment
+        return previous is None or (moment - previous) > SESSION_GAP
+
+
+class DayBucket:
+    """Копилка на один день одного агента.
+
+    События подаются строго по возрастанию времени: склейка в разговоры смотрит на
+    предыдущее сообщение того же клиента и другого порядка не переживёт.
+    """
+
+    def __init__(self) -> None:
+        self.messages = 0
         self.errors = 0
         self.reply_sum_ms = 0.0
         self.wait_sum_ms = 0.0
@@ -87,24 +138,50 @@ class _Bucket:
         self.cost = 0.0
         self.hours = [0] * 24
         self.users: Counter = Counter()
+        self.goals: Counter = Counter()
 
-    def add(self, event: Event) -> None:
+        self._sessions = Sessions()
+        # по разговору, начавшемуся в этот день: ушёл ли он в итоге на человека
+        self._escalated_flags: list[bool] = []
+        # ключ клиента → индекс его текущего разговора; None означает «разговор
+        # начался до наших суток», его результат засчитан вчерашней строке
+        self._open: dict[str, int | None] = {}
+
+    def add(self, event: Event, *, counted: bool = True) -> None:
+        """Учесть событие. `counted=False` — прогрев хвостом вчерашних суток.
+
+        Прогревочные события только двигают границы разговоров и ни во что не
+        считаются: их цифры уже лежат во вчерашней строке агрегата.
+        """
         payload = event.payload if isinstance(event.payload, dict) else {}
         local = event.occurred_at + timedelta(minutes=TZ_OFFSET_MIN)
 
         if event.type == "operation_completed":
-            self.ops += 1
-            if payload.get("result") == "escalated":
-                self.escalated += 1
-            else:
-                self.automated += 1
-            self.hours[local.hour] += 1
+            key = _user_key(event, payload)
+            is_new = self._sessions.is_new(key, event.occurred_at)
 
-            external_id = event.external_user_id
-            if external_id is None:
-                external_id = payload.get("external_user_id")
-            if external_id is not None:
-                self.users[str(external_id)] += 1
+            if not counted:
+                # разговор (новый или продолжающийся) относится ко вчера
+                if key is not None:
+                    self._open[key] = None
+                return
+
+            self.messages += 1
+
+            if is_new:
+                index = len(self._escalated_flags)
+                self._escalated_flags.append(False)
+                self.hours[local.hour] += 1
+                if key is not None:
+                    self._open[key] = index
+                    self.users[key] += 1
+            else:
+                index = self._open.get(key) if key is not None else None
+
+            # одна эскалация внутри разговора — весь разговор ушёл на человека:
+            # бот его сам не закрыл, и считать такое «обработанным ботом» нельзя
+            if index is not None and payload.get("result") == "escalated":
+                self._escalated_flags[index] = True
 
             started = _parse_moment(payload.get("started_at"))
             responded = _parse_moment(payload.get("responded_at"))
@@ -116,6 +193,10 @@ class _Bucket:
             # когда оно отличается от времени ответа модели (очередь, ретраи)
             self.wait_sum_ms += _number(payload.get("wait_ms")) if "wait_ms" in payload else reply_ms
 
+        elif not counted:
+            # прогрев нужен только для склейки разговоров, остальное уже посчитано
+            return
+
         elif event.type == "error":
             self.errors += 1
 
@@ -124,13 +205,43 @@ class _Bucket:
             self.tokens_out += int(_number(payload.get("tokens_out")))
             self.cost += _number(payload.get("cost"))
 
+        elif event.type == "goal_reached":
+            goal = payload.get("goal")
+            if goal:
+                self.goals[str(goal)[:50]] += 1
+
+    @property
+    def ops(self) -> int:
+        """Обращения — это разговоры, начавшиеся в этот день."""
+        return len(self._escalated_flags)
+
+    @property
+    def escalated(self) -> int:
+        return sum(1 for flag in self._escalated_flags if flag)
+
+    @property
+    def automated(self) -> int:
+        return self.ops - self.escalated
+
     @property
     def empty(self) -> bool:
-        """День без единого события: строку заводить незачем, дашборд и так рисует ноль."""
-        return not (self.ops or self.errors or self.tokens_in or self.tokens_out or self.cost)
+        """День без единого события: строку заводить незачем, дашборд и так рисует ноль.
+
+        Сообщения проверяются отдельно от обращений: день может состоять из одних
+        продолжений вчерашнего разговора — обращений ноль, а реплики были, и их
+        время ответа должно попасть в средние.
+        """
+        return not (
+            self.messages
+            or self.errors
+            or self.tokens_in
+            or self.tokens_out
+            or self.cost
+            or self.goals
+        )
 
 
-def _write(db: Session, agent_id: int, day: date, bucket: _Bucket) -> DailyStat | None:
+def _write(db: Session, agent_id: int, day: date, bucket: DayBucket) -> DailyStat | None:
     """Записать сутки: обновить строку, создать или убрать, если событий не осталось."""
     row = db.execute(
         select(DailyStat).where(DailyStat.agent_id == agent_id, DailyStat.day == day)
@@ -147,11 +258,15 @@ def _write(db: Session, agent_id: int, day: date, bucket: _Bucket) -> DailyStat 
         db.add(row)
 
     row.ops = bucket.ops
+    row.messages = bucket.messages
     row.unique_users = len(bucket.users)
+    # «вернулся» — тот, у кого за день больше одного разговора, а не больше одного
+    # сообщения: иначе любой, кто написал две реплики подряд, считался бы вернувшимся
     row.repeat_users = sum(1 for count in bucket.users.values() if count > 1)
     row.automated = bucket.automated
     row.escalated = bucket.escalated
     row.errors = bucket.errors
+    row.goals = dict(bucket.goals)
     row.reply_sum_ms = int(round(bucket.reply_sum_ms))
     row.wait_sum_ms = int(round(bucket.wait_sum_ms))
     row.hours = list(bucket.hours)
@@ -174,17 +289,22 @@ def rollup_day(db: Session, day: date, *, agent_ids: list[int] | None = None) ->
         return 0
 
     start, end = day_bounds(day)
+    # хвост предыдущих суток нужен, чтобы разговор через полночь не посчитался дважды
     events = db.execute(
         select(Event)
-        .where(Event.agent_id.in_(agent_ids), Event.occurred_at >= start, Event.occurred_at < end)
-        .order_by(Event.occurred_at)
+        .where(
+            Event.agent_id.in_(agent_ids),
+            Event.occurred_at >= prime_window(start),
+            Event.occurred_at < end,
+        )
+        .order_by(Event.occurred_at, Event.id)
     ).scalars()
 
-    buckets: dict[int, _Bucket] = {agent_id: _Bucket() for agent_id in agent_ids}
+    buckets: dict[int, DayBucket] = {agent_id: DayBucket() for agent_id in agent_ids}
     for event in events:
         bucket = buckets.get(event.agent_id)
         if bucket is not None:
-            bucket.add(event)
+            bucket.add(event, counted=event.occurred_at >= start)
 
     written = 0
     for agent_id, bucket in buckets.items():

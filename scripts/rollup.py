@@ -41,11 +41,16 @@ def show(day: date) -> None:
 
         print(f"\n{day}")
         for stat, agent in rows:
-            reply = stat.reply_sum_ms / stat.ops / 1000 if stat.ops else 0
+            # делим на сообщения, а не на обращения: обращение — это разговор,
+            # в нём реплик несколько, и «среднее время ответа» относится к реплике
+            reply = stat.reply_sum_ms / stat.messages / 1000 if stat.messages else 0
+            goals = ", ".join(f"{name}: {count}" for name, count in sorted((stat.goals or {}).items()))
             print(f"  [{agent.id}] {agent.name}")
-            print(f"       обращений: {stat.ops}  автоматом: {stat.automated}  на человека: {stat.escalated}")
+            print(f"       обращений: {stat.ops}  сообщений: {stat.messages}")
+            print(f"       автоматом: {stat.automated}  на человека: {stat.escalated}")
             print(f"       клиентов: {stat.unique_users}  повторных: {stat.repeat_users}  ошибок: {stat.errors}")
             print(f"       среднее время ответа: {reply:.1f} с")
+            print(f"       цели: {goals or '—'}")
             print(f"       токены: {stat.tokens_in} + {stat.tokens_out}  себестоимость: {stat.cost}")
 
 

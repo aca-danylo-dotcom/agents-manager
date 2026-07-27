@@ -70,15 +70,26 @@
 
   function sumDays(days) {
     var t = {
-      ops: 0, automated: 0, users: 0, repeatUsers: 0, replySum: 0, waitSum: 0,
+      ops: 0, messages: 0, automated: 0, users: 0, repeatUsers: 0, replySum: 0, waitSum: 0,
       tokensIn: 0, tokensOut: 0, cost: 0, errors: 0
     };
+    var goals = {};
     days.forEach(function (d) {
       // токенов и себестоимости в клиентском слое нет вовсе — считаем их нулём,
       // иначе одно отсутствующее поле превратило бы всю сумму в NaN
       for (var k in t) t[k] += d[k] || 0;
+      // цели — словарь на день, у каждого бота свой набор имён
+      for (var g in (d.goals || {})) goals[g] = (goals[g] || 0) + d.goals[g];
     });
+    t.goals = goals;
     return t;
+  }
+
+  /** Сколько раз бот довёл дело до результата — по всем целям сразу. */
+  function goalTotal(goals) {
+    var sum = 0;
+    for (var g in (goals || {})) sum += goals[g];
+    return sum;
   }
 
   function zeros(n) {
@@ -93,8 +104,8 @@
     for (var i = count - 1; i >= 0; i--) {
       var d = new Date(M.today.getFullYear(), M.today.getMonth(), M.today.getDate() - i);
       out.push({
-        date: d, ops: 0, automated: 0, users: 0, repeatUsers: 0, replySum: 0,
-        waitSum: 0, tokensIn: 0, tokensOut: 0, cost: 0, errors: 0
+        date: d, ops: 0, messages: 0, automated: 0, users: 0, repeatUsers: 0, replySum: 0,
+        waitSum: 0, tokensIn: 0, tokensOut: 0, cost: 0, errors: 0, goals: {}
       });
     }
     return out;
@@ -139,17 +150,25 @@
       client: client,
       days: slice(agent, period, 0),
 
+      // обращение — это разговор целиком, а не каждая реплика бота: серия
+      // сообщений одного клиента склеена сервером (см. SESSION_GAP_MIN)
       ops: cur.ops,
       opsPrev: prev.ops,
       opsDelta: prev.ops ? (cur.ops - prev.ops) / prev.ops : 0,
+      messages: cur.messages,
 
       uniqueUsers: people.unique,
       repeatShare: people.repeatShare,
       autoPct: cur.ops ? cur.automated / cur.ops : 0,
       escalated: cur.ops - cur.automated,
 
-      avgReply: cur.ops ? cur.replySum / cur.ops : 0,
-      avgWait: cur.ops ? cur.waitSum / cur.ops : 0,
+      // а вот скорость — свойство реплики, а не разговора: делим на сообщения
+      avgReply: cur.messages ? cur.replySum / cur.messages : 0,
+      avgWait: cur.messages ? cur.waitSum / cur.messages : 0,
+
+      goals: cur.goals,
+      goalsTotal: goalTotal(cur.goals),
+      goalsPrev: goalTotal(prev.goals),
 
       tokensIn: cur.tokensIn,
       tokensOut: cur.tokensOut,
@@ -158,8 +177,9 @@
       apiCostPrev: prev.cost,
 
       errors: cur.errors,
-      errorRate: (cur.ops + cur.errors) ? cur.errors / (cur.ops + cur.errors) : 0,
-      successRate: (cur.ops + cur.errors) ? cur.ops / (cur.ops + cur.errors) : 1,
+      // ошибка случается на сообщении, а не на разговоре — знаменатель тот же
+      errorRate: (cur.messages + cur.errors) ? cur.errors / (cur.messages + cur.errors) : 0,
+      successRate: (cur.messages + cur.errors) ? cur.messages / (cur.messages + cur.errors) : 1,
 
       savedHours: savedHours,
       savedDays: savedHours / 8,
@@ -179,19 +199,24 @@
     var parts = agentIds.map(function (id) { return agentStats(M.agents[id], period); });
     var g = {
       period: period, parts: parts, agentIds: agentIds,
-      ops: 0, opsPrev: 0, uniqueUsers: 0, escalated: 0, automated: 0,
+      ops: 0, opsPrev: 0, messages: 0, uniqueUsers: 0, escalated: 0, automated: 0,
+      goals: {}, goalsTotal: 0, goalsPrev: 0,
       tokensIn: 0, tokensOut: 0, apiCost: 0, apiCostPrev: 0, errors: 0,
       savedHours: 0, savedMoney: 0, clientCost: 0, replyW: 0, offline: 0
     };
     parts.forEach(function (s) {
-      g.ops += s.ops; g.opsPrev += s.opsPrev;
+      g.ops += s.ops; g.opsPrev += s.opsPrev; g.messages += s.messages;
       g.uniqueUsers += s.uniqueUsers; g.escalated += s.escalated;
       g.automated += s.ops - s.escalated;
+      g.goalsTotal += s.goalsTotal; g.goalsPrev += s.goalsPrev;
+      for (var name in s.goals) g.goals[name] = (g.goals[name] || 0) + s.goals[name];
       g.tokensIn += s.tokensIn; g.tokensOut += s.tokensOut;
       g.apiCost += s.apiCost; g.apiCostPrev += s.apiCostPrev;
       g.errors += s.errors;
       g.savedHours += s.savedHours; g.savedMoney += s.savedMoney;
-      g.replyW += s.avgReply * s.ops;
+      // среднее по группе взвешено сообщениями: агент с тремя репликами не должен
+      // весить столько же, сколько агент с тремя сотнями
+      g.replyW += s.avgReply * s.messages;
       if (!s.online) g.offline++;
     });
     // абонплату клиента считаем один раз, а не по числу его агентов
@@ -203,10 +228,11 @@
     });
 
     g.opsDelta = g.opsPrev ? (g.ops - g.opsPrev) / g.opsPrev : 0;
+    g.goalsDelta = g.goalsPrev ? (g.goalsTotal - g.goalsPrev) / g.goalsPrev : 0;
     g.autoPct = g.ops ? g.automated / g.ops : 0;
-    g.avgReply = g.ops ? g.replyW / g.ops : 0;
+    g.avgReply = g.messages ? g.replyW / g.messages : 0;
     g.costPerOp = g.ops ? g.apiCost / g.ops : 0;
-    g.errorRate = (g.ops + g.errors) ? g.errors / (g.ops + g.errors) : 0;
+    g.errorRate = (g.messages + g.errors) ? g.errors / (g.messages + g.errors) : 0;
     g.successRate = 1 - g.errorRate;
     g.savedDays = g.savedHours / 8;
     g.margin = g.clientCost - g.apiCost;
@@ -268,8 +294,90 @@
     clock: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
     refresh: svg('<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/>'),
     sliders: svg('<path d="M4 8h10M18 8h2M4 16h4M12 16h8"/><circle cx="16" cy="8" r="2"/><circle cx="10" cy="16" r="2"/>'),
-    download: svg('<path d="M12 4v10"/><path d="M8 11l4 4 4-4"/><path d="M5 19h14"/>')
+    download: svg('<path d="M12 4v10"/><path d="M8 11l4 4 4-4"/><path d="M5 19h14"/>'),
+    // цель достигнута: календарь с галочкой — записи, отмены, переносы
+    check: svg('<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M9 15l2 2 4-4"/>')
   };
+
+  // человеческие названия целей: бот шлёт код, дашборд знает те, что встречал.
+  // Незнакомая цель не теряется — попадает в общий счётчик и в подпись как есть.
+  var GOAL_NAMES = {
+    booking: 'записей',
+    cancel: 'отмен',
+    reschedule: 'переносов'
+  };
+
+  /** «12 записей · 2 отмены» — расшифровка целей под плиткой. */
+  function goalsCaption(goals, skip) {
+    var parts = [];
+    for (var name in (goals || {})) {
+      if (!goals[name] || name === skip) continue;
+      parts.push(fmtInt(goals[name]) + NBSP + (GOAL_NAMES[name] || name));
+    }
+    return parts.join(' · ');
+  }
+
+  /**
+   * Плитка «до чего бот довёл дело». Записи — главная цифра, отмены и переносы
+   * идут отдельной строкой: складывать их с записями нельзя, это разные события.
+   * Бот без записей (другая ниша) показывает общий счёт своих целей.
+   */
+  function goalsKpi(s, withIcon) {
+    var booking = s.goals.booking || 0;
+    var hasBooking = 'booking' in s.goals || s.goalsTotal === 0;
+    var caption = goalsCaption(s.goals, hasBooking ? 'booking' : null);
+    return kpi(hasBooking ? 'Записей создано' : 'Целей достигнуто',
+      fmtInt(hasBooking ? booking : s.goalsTotal),
+      '<span class="delta">' + (caption || 'клиентов довёл до результата') + '</span>', 'good',
+      // иконка — только там, где иконки есть у соседних плиток
+      withIcon ? { tone: 'i5', svg: ICON.check } : null);
+  }
+
+  /**
+   * Отдельное окно «сколько людей агент записал»: крупная цифра, разбивка
+   * отмен/переносов и записи по дням. Есть только у агентов с целью booking —
+   * остальным (поддержка, лиды) карточка просто не показывается.
+   * Возвращает функцию перерисовки графика или null, если карточки нет.
+   */
+  function goalsPanel(prefix, s) {
+    var card = el(prefix + 'Card');
+    if (!card) return null;
+    if (!('booking' in s.goals)) { card.hidden = true; return null; }
+    card.hidden = false;
+
+    var booking = s.goals.booking || 0;
+    var share = s.ops ? Math.min(1, booking / s.ops) : 0;
+
+    el(prefix + 'Box').innerHTML =
+      '<span class="label">Записей ' + periodWord(state.period) + '</span>' +
+      '<span class="value">' + fmtInt(booking) + '</span>' +
+      '<span class="note">это <b>' + fmtInt(booking) + NBSP +
+      plural(booking, 'человек', 'человека', 'человек') + '</b>, которых агент записал сам — ' +
+      'из <b>' + fmtInt(s.ops) + '</b> ' +
+      plural(s.ops, 'обращения', 'обращений', 'обращений') + '</span>';
+
+    var rows = meterRow('Обращений закончились записью', fmtPct(share, 0), share,
+      'остальные — вопросы, на которые агент просто ответил', 'good');
+    ['cancel', 'reschedule'].forEach(function (name) {
+      if (!(name in s.goals)) return;
+      var n = s.goals[name] || 0;
+      rows += meterRow(name === 'cancel' ? 'Отмен через бота' : 'Переносов через бота',
+        fmtInt(n), booking ? Math.min(1, n / booking) : 0,
+        'тренеру не пришлось разбираться вручную');
+    });
+    el(prefix + 'Meters').innerHTML = rows;
+
+    var days = s.days;
+    return function () {
+      drawBars(prefix + 'Chart', days.map(function (d) { return (d.goals || {}).booking || 0; }), {
+        height: 220,
+        labels: days.map(function (d, i) {
+          var step = Math.ceil(days.length / 5);
+          return i % step === 0 ? fmtDate(d.date) : '';
+        })
+      });
+    };
+  }
 
   function kpi(label, value, extra, cls, icon) {
     var body = '<span class="label">' + label + '</span>' +
@@ -645,24 +753,27 @@
   }
 
   function clientReport(agentIds, period) {
-    var rows = [['Дата', 'Агент', 'Операций', 'Автоматически', 'Передано человеку', 'Ср. ответ, с']];
+    var rows = [['Дата', 'Агент', 'Обращений', 'Сообщений', 'Записей',
+      'Автоматически', 'Передано человеку', 'Ср. ответ, с']];
     agentIds.forEach(function (id) {
       var a = M.agents[id];
       slice(a, period, 0).forEach(function (d) {
-        rows.push([isoDay(d.date), a.name, d.ops, d.automated, d.ops - d.automated,
-          (d.ops ? d.replySum / d.ops / 1000 : 0).toFixed(2).replace('.', ',')]);
+        rows.push([isoDay(d.date), a.name, d.ops, d.messages || 0, goalTotal(d.goals),
+          d.automated, d.ops - d.automated,
+          (d.messages ? d.replySum / d.messages / 1000 : 0).toFixed(2).replace('.', ',')]);
       });
     });
     return rows;
   }
 
   function adminReport(agentIds, period) {
-    var rows = [['Дата', 'Клиент', 'Агент', 'Операций', 'Ошибок', 'Токенов вход', 'Токенов выход', 'Расход, ₴']];
+    var rows = [['Дата', 'Клиент', 'Агент', 'Обращений', 'Сообщений', 'Ошибок',
+      'Токенов вход', 'Токенов выход', 'Расход, ₴']];
     agentIds.forEach(function (id) {
       var a = M.agents[id];
       slice(a, period, 0).forEach(function (d) {
         var client = M.clients[a.clientId];
-        rows.push([isoDay(d.date), client ? client.name : '—', a.name, d.ops, d.errors,
+        rows.push([isoDay(d.date), client ? client.name : '—', a.name, d.ops, d.messages || 0, d.errors,
           d.tokensIn || 0, d.tokensOut || 0, (d.cost || 0).toFixed(2).replace('.', ',')]);
       });
     });
@@ -693,7 +804,7 @@
           '<span class="row-top"><span class="dot ' + (s.online ? 'ok' : 'down') + '"></span>' +
           '<span class="name">' + M.agents[id].name + '</span></span>' +
           '<span class="meta">' + fmtInt(s.ops) + ' ' +
-          plural(s.ops, 'операция', 'операции', 'операций') + ' ' + periodWord(state.period) + '</span>' +
+          plural(s.ops, 'обращение', 'обращения', 'обращений') + ' ' + periodWord(state.period) + '</span>' +
           '</button>';
       }).join('');
     }
@@ -706,8 +817,9 @@
         a.platform + ' · ' + statusPill(s.online, a.lastSeenMin);
 
       el('adKpi').innerHTML =
-        kpi('Обращений', fmtInt(s.ops), deltaHtml(s.opsDelta), '',
-          { tone: 'i1', svg: ICON.chat }) +
+        kpi('Обращений', fmtInt(s.ops), deltaHtml(s.opsDelta),
+          '', { tone: 'i1', svg: ICON.chat }) +
+        goalsKpi(s, true) +
         kpi('Клиентов обслужено', fmtInt(s.uniqueUsers),
           '<span class="delta">разных людей ' + periodWord(state.period) + '</span>', '',
           { tone: 'i2', svg: ICON.users }) +
@@ -737,8 +849,8 @@
 
       var inNorm = s.avgReply ? Math.min(1, REPLY_NORM_MS / s.avgReply) : 1;
       el('adQuality').innerHTML =
-        meterRow('Успешных операций', fmtPct(s.successRate, 1), s.successRate,
-          'обращения, доведённые до ответа', s.successRate >= 0.98 ? 'good' : 'warn') +
+        meterRow('Успешных ответов', fmtPct(s.successRate, 1), s.successRate,
+          'сообщения, на которые агент ответил без сбоя', s.successRate >= 0.98 ? 'good' : 'warn') +
         meterRow('Передано человеку', fmtInt(s.escalated), s.ops ? s.escalated / s.ops : 0,
           'из ' + fmtInt(s.ops) + ' ' + plural(s.ops, 'обращения', 'обращений', 'обращений') +
           ' — остальное агент закрыл сам', 'warn') +
@@ -770,6 +882,8 @@
           });
         }
       ];
+      var drawGoals = goalsPanel('adGoals', s);
+      if (drawGoals) redraws.push(drawGoals);
       redraws.forEach(function (f) { f(); });
     }
 
@@ -806,13 +920,13 @@
       var f = monthForecast(all);
 
       el('ovKpi').innerHTML =
-        kpi('Операций ' + periodWord(state.period), fmtInt(g.ops), deltaHtml(g.opsDelta)) +
+        kpi('Обращений ' + periodWord(state.period), fmtInt(g.ops), deltaHtml(g.opsDelta)) +
         kpi('Расход на API', fmtMoney(g.apiCost),
-          '<span class="delta">' + fmtMoney(g.costPerOp * 1000) + ' за 1000 операций</span>') +
+          '<span class="delta">' + fmtMoney(g.costPerOp * 1000) + ' за 1000 обращений</span>') +
         kpi('Маржа', fmtMoney(g.margin),
           '<span class="delta">абонплаты ' + fmtMoney(g.clientCost) + '</span>',
           g.margin > 0 ? 'good' : 'bad') +
-        kpi('Успешных операций', fmtPct(g.successRate, 1),
+        kpi('Успешных ответов', fmtPct(g.successRate, 1),
           '<span class="delta">' + fmtInt(g.errors) + ' ' +
           plural(g.errors, 'ошибка', 'ошибки', 'ошибок') + ' за период</span>',
           g.errorRate > 0.02 ? 'bad' : 'good');
@@ -911,7 +1025,7 @@
           '</span>' + chip + '</span>' +
           '<span class="facts">' +
           fact('Агентов', c.agentIds.length) +
-          fact('Операций ' + periodWord(state.period), fmtInt(g.ops)) +
+          fact('Обращений ' + periodWord(state.period), fmtInt(g.ops)) +
           fact('Маржа', fmtMoney(g.margin)) +
           '</span>' +
           '<span class="since">подключён ' + (c.since || '—') + ' · ' +
@@ -980,7 +1094,7 @@
     function render() {
       var g = groupStats(c.agentIds, state.period);
       el('ccKpi').innerHTML =
-        kpi('Операций ' + periodWord(state.period), fmtInt(g.ops), deltaHtml(g.opsDelta)) +
+        kpi('Обращений ' + periodWord(state.period), fmtInt(g.ops), deltaHtml(g.opsDelta)) +
         kpi('Расход на API', fmtMoney(g.apiCost),
           '<span class="delta">' + fmtTokens(g.tokensIn + g.tokensOut) + ' токенов</span>') +
         kpi('Маржа', fmtMoney(g.margin),
@@ -1000,7 +1114,7 @@
         return '<div class="agent-row">' +
           '<span class="r-main"><span class="r-name">' + s.agent.name + '</span>' +
           '<span class="r-meta">' + s.agent.platform + ' · ' + fmtInt(s.ops) + ' ' +
-          plural(s.ops, 'операция', 'операции', 'операций') + ' ' + periodWord(state.period) +
+          plural(s.ops, 'обращение', 'обращения', 'обращений') + ' ' + periodWord(state.period) +
           ' · ' + statusPill(s.online, s.agent.lastSeenMin) + '</span></span>' +
           '<span class="key-box"><span data-key="' + id + '">ags_live_••••••••••••</span>' +
           '<button type="button" data-toggle="' + id + '">показать</button></span>' +
@@ -1142,7 +1256,10 @@
         statusPill(s.online, a.lastSeenMin);
 
       el('aaClientKpi').innerHTML =
-        kpi('Операций', fmtInt(s.ops), deltaHtml(s.opsDelta)) +
+        kpi('Обращений', fmtInt(s.ops),
+          '<span class="delta">' + fmtInt(s.messages) + ' ' +
+          plural(s.messages, 'сообщение', 'сообщения', 'сообщений') + ' в них</span>') +
+        goalsKpi(s) +
         kpi('Уникальных клиентов', fmtInt(s.uniqueUsers),
           '<span class="delta">повторных ' + fmtPct(s.repeatShare, 0) + '</span>') +
         kpi('Автоматизировано', fmtPct(s.autoPct, 0),
@@ -1155,7 +1272,7 @@
           '<span class="delta">вход ' + fmtTokens(s.tokensIn) + ' · выход ' + fmtTokens(s.tokensOut) + '</span>') +
         kpi('Расход на API', fmtMoney(s.apiCost),
           deltaHtml(s.apiCostPrev ? (s.apiCost - s.apiCostPrev) / s.apiCostPrev : 0, true)) +
-        kpi('Себестоимость операции', s.costPerOp.toFixed(2).replace('.', ',') + NBSP + '₴',
+        kpi('Себестоимость обращения', s.costPerOp.toFixed(2).replace('.', ',') + NBSP + '₴',
           '<span class="delta">' + fmtMoney(s.costPerOp * 1000) + ' за 1000</span>') +
         kpi('Доля ошибок', fmtPct(s.errorRate, 1),
           '<span class="delta">' + fmtInt(s.errors) + ' ' +

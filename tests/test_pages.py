@@ -22,9 +22,9 @@ def test_page_renders(client, filename):
 
 @pytest.mark.parametrize("filename,short", list(PAGES.items()))
 def test_short_url_keeps_query(client, filename, short):
-    r = client.get(f"{short}?c=vympel&a=consultant", follow_redirects=False)
+    r = client.get(f"{short}?c=vympel&a=gym", follow_redirects=False)
     assert r.status_code in (302, 307)
-    assert r.headers["location"] == f"/web/templates/{filename}?c=vympel&a=consultant"
+    assert r.headers["location"] == f"/web/templates/{filename}?c=vympel&a=gym"
 
 
 @pytest.mark.parametrize("path", ["css/app.css", "js/app.js", "js/api.js", "js/mock-data.js"])

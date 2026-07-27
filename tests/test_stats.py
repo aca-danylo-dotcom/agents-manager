@@ -105,6 +105,7 @@ def test_operations_counted(client, db, agent):
 
     day = _today(client.get(URL).json(), agent)
     assert day["ops"] == 2
+    assert day["messages"] == 2           # разные клиенты — разговоры не склеиваются
     assert day["automated"] == 1          # escalated ушёл человеку
     assert day["users"] == 2
     assert day["repeatUsers"] == 0
@@ -121,15 +122,21 @@ def test_wait_ms_overrides_reply(client, db, agent):
     assert day["waitSum"] == pytest.approx(7000, rel=1e-3)
 
 
-def test_repeat_users_within_day(client, db, agent):
+def test_messages_glue_into_one_talk(client, db, agent):
+    """Три реплики подряд от двух клиентов — два обращения, а не три.
+
+    Обращение — это разговор: пока клиент пишет без длинной паузы, это всё ещё
+    одно обращение, сколько бы раз бот ему ни ответил.
+    """
     _operation(db, agent, user="u1")
     _operation(db, agent, user="u1")
     _operation(db, agent, user="u2")
 
     day = _today(client.get(URL).json(), agent)
-    assert day["ops"] == 3
+    assert day["ops"] == 2
+    assert day["messages"] == 3
     assert day["users"] == 2       # людей двое, а не трое
-    assert day["repeatUsers"] == 1
+    assert day["repeatUsers"] == 0  # каждый пришёл по одному разу
 
 
 def test_unique_users_over_period(client, db, agent):

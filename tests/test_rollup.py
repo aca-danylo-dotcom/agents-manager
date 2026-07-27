@@ -82,19 +82,77 @@ def test_rollup_matches_manual_count(db, agent, yesterday):
     assert rollup_day(db, yesterday) == 1
 
     row = _stat(db, agent, yesterday)
-    assert row.ops == 3
-    assert row.automated == 2
+    assert row.ops == 2                 # две реплики u1 в пределах часа — одно обращение
+    assert row.messages == 3
+    assert row.automated == 1
     assert row.escalated == 1
-    assert row.unique_users == 2        # людей двое, обращений три
-    assert row.repeat_users == 1
+    assert row.unique_users == 2
+    assert row.repeat_users == 0        # у каждого по одному разговору за день
     assert row.errors == 1
     assert row.reply_sum_ms == 12000
     assert row.wait_sum_ms == 2000 + 9000 + 6000   # своё ожидание перебивает время ответа
     assert row.tokens_in == 1200
     assert row.tokens_out == 300
     assert float(row.cost) == pytest.approx(0.42)
-    assert sum(row.hours) == 3
+    assert sum(row.hours) == 2          # час считается по началу разговора
     assert row.hours[10] == 1 and row.hours[12] == 1
+
+
+def test_pause_over_gap_starts_new_talk(db, agent, yesterday):
+    """Пауза длиннее `SESSION_GAP_MIN` — клиент пришёл заново, это второе обращение."""
+    for minute in (0, 3, 7, 10):
+        _operation(db, agent, _at(yesterday, 10, minute))
+    _operation(db, agent, _at(yesterday, 12))          # через два часа
+
+    rollup_day(db, yesterday)
+
+    row = _stat(db, agent, yesterday)
+    assert row.ops == 2
+    assert row.messages == 5
+    assert row.unique_users == 1
+    assert row.repeat_users == 1       # тот же человек, но два разных разговора
+
+
+def test_talk_over_midnight_belongs_to_first_day(db, agent, yesterday):
+    """Разговор, начатый под полночь, целиком относится ко дню первого сообщения."""
+    _operation(db, agent, _at(yesterday, 23, 40))
+    _operation(db, agent, _at(yesterday + timedelta(days=1), 0, 5))
+
+    rollup_day(db, yesterday)
+    rollup_day(db, yesterday + timedelta(days=1))
+
+    first = _stat(db, agent, yesterday)
+    second = _stat(db, agent, yesterday + timedelta(days=1))
+    assert first.ops == 1
+    assert second.ops == 0             # продолжение вчерашнего разговора, новых нет
+    assert second.messages == 1        # но само сообщение посчитано сегодняшним днём
+
+
+def test_escalation_marks_whole_talk(db, agent, yesterday):
+    """Одна передача человеку внутри разговора — весь разговор считается ушедшим человеку."""
+    _operation(db, agent, _at(yesterday, 10, 0))
+    _operation(db, agent, _at(yesterday, 10, 5), result="escalated")
+    _operation(db, agent, _at(yesterday, 10, 9))
+
+    rollup_day(db, yesterday)
+
+    row = _stat(db, agent, yesterday)
+    assert row.ops == 1
+    assert row.escalated == 1
+    assert row.automated == 0
+
+
+def test_goals_counted_by_name(db, agent, yesterday):
+    """Цели складываются по именам: записи отдельно, отмены отдельно."""
+    _add(db, agent, "goal_reached", {"goal": "booking", "external_user_id": "u1"}, _at(yesterday, 10))
+    _add(db, agent, "goal_reached", {"goal": "booking", "external_user_id": "u2"}, _at(yesterday, 11))
+    _add(db, agent, "goal_reached", {"goal": "cancel", "external_user_id": "u1"}, _at(yesterday, 12))
+
+    rollup_day(db, yesterday)
+    assert _stat(db, agent, yesterday).goals == {"booking": 2, "cancel": 1}
+
+    day = build_snapshot(db, days=7)["agents"][str(agent.id)]["days"][-2]
+    assert day["goals"] == {"booking": 2, "cancel": 1}
 
 
 def test_rollup_is_idempotent(db, agent, yesterday):
@@ -189,9 +247,10 @@ def test_snapshot_reads_past_days_from_rollup(db, agent, yesterday):
 
     day = build_snapshot(db, days=7)["agents"][str(agent.id)]["days"][-2]
     assert day["date"] == yesterday.isoformat()
-    assert day["ops"] == 2
+    assert day["ops"] == 1              # два сообщения одного клиента — одно обращение
+    assert day["messages"] == 2
     assert day["users"] == 1
-    assert day["repeatUsers"] == 1
+    assert day["repeatUsers"] == 0
     assert day["replySum"] == pytest.approx(4000)
     assert day["tokensIn"] == 900
     assert day["cost"] == pytest.approx(0.25)
@@ -226,8 +285,9 @@ def test_period_users_come_from_events(db, agent):
 def test_average_over_period_is_weighted(db, agent):
     """Среднее за период — из сумм, а не среднее из дневных средних.
 
-    День с одним медленным обращением не должен весить столько же, сколько день
-    с тремя быстрыми: 13 секунд на 4 обращения — это 3.25 с, а не 5.5 с.
+    Делим на сообщения, а не на обращения: «среднее время ответа» — это время
+    ответа на реплику. День с одним медленным сообщением не должен весить столько
+    же, сколько день с тремя быстрыми: 13 секунд на 4 сообщения — 3.25 с, не 5.5 с.
     """
     today = local_today()
     _operation(db, agent, _at(today - timedelta(days=2), 10), reply_ms=10000)
@@ -236,10 +296,10 @@ def test_average_over_period_is_weighted(db, agent):
     rollup_range(db, today - timedelta(days=2), today - timedelta(days=1))
 
     days = build_snapshot(db, days=7)["agents"][str(agent.id)]["days"]
-    ops = sum(d["ops"] for d in days)
+    messages = sum(d["messages"] for d in days)
     reply = sum(d["replySum"] for d in days)
-    assert ops == 4
-    assert reply / ops == pytest.approx(3250)
+    assert messages == 4
+    assert reply / messages == pytest.approx(3250)
 
 
 def test_errors_stay_in_raw_log(db, agent, yesterday):
@@ -261,8 +321,8 @@ def test_rollup_separates_agents(db, agent, yesterday):
     db.commit()
 
     _operation(db, agent, _at(yesterday, 9))
-    _operation(db, other, _at(yesterday, 9))
-    _operation(db, other, _at(yesterday, 10))
+    _operation(db, other, _at(yesterday, 9), user="u1")
+    _operation(db, other, _at(yesterday, 10), user="u2")
 
     assert rollup_day(db, yesterday) == 2
     assert _stat(db, agent, yesterday).ops == 1

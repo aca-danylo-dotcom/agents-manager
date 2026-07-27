@@ -64,7 +64,7 @@
       </div>
     </div>
 
-    <div class="kpi-grid" id="adKpi"></div>
+    <div class="kpi-grid five" id="adKpi"></div>
 
     <div class="grid-main">
       <div class="card">
@@ -82,6 +82,24 @@
         <p class="sub">Считаем по вашей ставке оператора и времени на одно обращение</p>
         <div class="savings-box" id="adSaved"></div>
         <div class="kpi-grid" style="grid-template-columns:1fr; margin:14px 0 0" id="adRoi"></div>
+      </div>
+    </div>
+
+    <!-- показывается только у агентов, которые записывают клиентов -->
+    <div class="card" id="adGoalsCard" hidden style="margin-bottom:14px">
+      <div class="card-head">
+        <div>
+          <h3 id="adGoalsTitle">Записи на тренировки</h3>
+          <p class="sub">Скольких клиентов агент записал сам, без участия человека</p>
+        </div>
+        <span class="legend"><span class="swatch"></span>Записи по дням</span>
+      </div>
+      <div class="goal-split">
+        <div>
+          <div class="savings-box" id="adGoalsBox"></div>
+          <div class="meter-list" id="adGoalsMeters"></div>
+        </div>
+        <canvas id="adGoalsChart"></canvas>
       </div>
     </div>
 
