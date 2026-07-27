@@ -7,83 +7,114 @@
   <link rel="stylesheet" href="../static/css/app.css">
 </head>
 <body data-page="admin-agent">
-<div class="shell">
+<div class="app">
 
-  <header class="topbar">
+  <aside class="sidebar">
     <a class="brand" href="admin_overview.html">
-      <span class="mark">AGENT STATS</span>
-      <span class="name">панель агентства</span>
+      <span class="logo" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="3.4" r="1.4"/><path d="M9 13v1.6M15 13v1.6"/></svg>
+      </span>
+      <span class="brand-name">AI Agents</span>
     </a>
-    <div class="whoami">
-      <span><b>Админ агентства</b></span>
-      <a class="logout" href="#">Выйти</a>
+
+    <nav class="side-nav">
+      <a href="admin_overview.html">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+        Обзор
+      </a>
+      <a href="admin_clients.html">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 5.5a3.2 3.2 0 0 1 0 6"/><path d="M18 14.6a6 6 0 0 1 3 5.4"/></svg>
+        Клиенты
+      </a>
+    </nav>
+
+    <div class="side-spacer"></div>
+
+    <div class="side-foot">
+      <div class="who">
+        <b>Админ агентства</b>
+        <span>Полный доступ</span>
+      </div>
+      <a class="logout" href="#">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 17l5-5-5-5"/><path d="M20 12H9"/><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3"/></svg>
+        Выйти
+      </a>
     </div>
-  </header>
+  </aside>
 
-  <nav class="subnav">
-    <a href="admin_overview.html">Обзор</a>
-    <a href="admin_clients.html">Клиенты</a>
-  </nav>
+  <main class="content">
 
-  <a class="back-link" id="backLink" href="admin_overview.html">← Назад</a>
+    <a class="back-link" id="backLink" href="admin_overview.html">← Назад</a>
 
-  <h1 class="hero" id="aaName">—</h1>
-  <p class="hero-sub" id="aaMeta">—</p>
-
-  <div class="period-row">
-    <div class="period-pills">
-      <button class="pill" type="button" data-period="7">7 дней</button>
-      <button class="pill" type="button" data-period="30">30 дней</button>
-      <button class="pill" type="button" data-period="90">90 дней</button>
+    <div class="page-head">
+      <div>
+        <h1 class="page-title" id="aaName">—</h1>
+        <p class="page-sub" id="aaMeta">—</p>
+      </div>
+      <div class="head-actions">
+        <span class="date-range">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+          <span id="dateRange">—</span>
+        </span>
+        <button class="cta-btn" type="button" id="btnReport">Выгрузить в CSV</button>
+      </div>
     </div>
-    <button class="cta-btn" type="button" id="btnReport">Выгрузить в CSV</button>
-  </div>
 
-  <div class="card" style="margin-bottom:14px">
-    <h3>То же, что видит клиент</h3>
-    <p class="sub">Эти цифры открыты в кабинете клиента</p>
-    <div class="kpi-grid" id="aaClientKpi" style="margin-bottom:0"></div>
-  </div>
-
-  <div class="card" style="margin-bottom:14px">
-    <span class="admin-extra-badge">Только для агентства</span>
-    <h3>Токены, себестоимость, ошибки</h3>
-    <p class="sub">Клиенту эти данные не показываются</p>
-    <div class="kpi-grid" id="aaAdminKpi" style="margin-bottom:0"></div>
-  </div>
-
-  <div class="grid-2">
-    <div class="card">
-      <h3>Нагрузка по дням</h3>
-      <p class="sub">Операции агента</p>
-      <canvas id="aaChartOps"></canvas>
+    <div class="period-row">
+      <div class="period-pills">
+        <button class="pill" type="button" data-period="1">Сегодня</button>
+        <button class="pill" type="button" data-period="7">7 дней</button>
+        <button class="pill" type="button" data-period="30">30 дней</button>
+        <button class="pill" type="button" data-period="90">90 дней</button>
+      </div>
     </div>
-    <div class="card">
-      <h3>Расход на API по дням</h3>
-      <p class="sub">Стоимость токенов</p>
-      <canvas id="aaChartCost"></canvas>
-    </div>
-  </div>
 
-  <div class="grid-2">
-    <div class="card">
-      <h3>Пиковая нагрузка</h3>
-      <p class="sub">Распределение операций по часам суток</p>
-      <canvas id="aaHours"></canvas>
+    <div class="card" style="margin-bottom:14px">
+      <h3>То же, что видит клиент</h3>
+      <p class="sub">Эти цифры открыты в кабинете клиента</p>
+      <div class="kpi-grid" id="aaClientKpi" style="margin-bottom:0"></div>
     </div>
-    <div class="card">
-      <h3>Последние ошибки <span class="chip neutral" id="aaErrCount">—</span></h3>
-      <p class="sub">За выбранный период</p>
-      <div class="error-log" id="aaErrors"></div>
+
+    <div class="card" style="margin-bottom:14px">
+      <span class="admin-extra-badge">Только для агентства</span>
+      <h3>Токены, себестоимость, ошибки</h3>
+      <p class="sub">Клиенту эти данные не показываются</p>
+      <div class="kpi-grid" id="aaAdminKpi" style="margin-bottom:0"></div>
     </div>
-  </div>
 
-  <div class="demo-switch">
-    <span>Демо-режим:</span>
-    <a href="dashboard.html">Кабинет клиента</a>
-    <a href="admin_overview.html">Админка агентства</a>
-  </div>
+    <div class="grid-2">
+      <div class="card">
+        <h3>Нагрузка по дням</h3>
+        <p class="sub">Операции агента</p>
+        <canvas id="aaChartOps"></canvas>
+      </div>
+      <div class="card">
+        <h3>Расход на API по дням</h3>
+        <p class="sub">Стоимость токенов</p>
+        <canvas id="aaChartCost"></canvas>
+      </div>
+    </div>
 
+    <div class="grid-2">
+      <div class="card">
+        <h3>Пиковая нагрузка</h3>
+        <p class="sub">Распределение операций по часам суток</p>
+        <canvas id="aaHours"></canvas>
+      </div>
+      <div class="card">
+        <h3>Последние ошибки <span class="chip neutral" id="aaErrCount">—</span></h3>
+        <p class="sub">За выбранный период</p>
+        <div class="error-log" id="aaErrors"></div>
+      </div>
+    </div>
+
+    <div class="demo-switch">
+      <span>Демо-режим:</span>
+      <a href="dashboard.html">Кабинет клиента</a>
+      <a href="admin_overview.html">Админка агентства</a>
+    </div>
+
+  </main>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

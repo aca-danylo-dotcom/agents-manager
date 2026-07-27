@@ -50,7 +50,10 @@
   /* ---------- расчёт метрик за период ---------- */
 
   // сколько раз в среднем один и тот же человек обращается за период
-  var VISITS_PER_USER = { 7: 1.15, 30: 1.9, 90: 2.6 };
+  var VISITS_PER_USER = { 1: 1.04, 7: 1.15, 30: 1.9, 90: 2.6 };
+
+  // норма времени ответа, с которой сравниваем агента в блоке «Как работает агент»
+  var REPLY_NORM_MS = 5000;
 
   function slice(agent, period, shift) {
     var end = agent.days.length - (shift || 0) * period;
@@ -202,10 +205,44 @@
     return '<span class="delta ' + (good ? 'up' : 'down') + '">' +
       (up ? '+' : '−') + Math.abs(x * 100).toFixed(0) + '% к прошлому периоду</span>';
   }
-  function kpi(label, value, extra, cls) {
-    return '<div class="kpi"><span class="label">' + label + '</span>' +
+  /* Иконки — инлайном, чтобы страница оставалась одним файлом без внешних запросов. */
+  function svg(paths) {
+    return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+      'stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
+  }
+  var ICON = {
+    chat: svg('<path d="M21 12a8 8 0 0 1-8 8H5l-2 2v-9a8 8 0 0 1 8-8h2a8 8 0 0 1 8 7z"/>'),
+    users: svg('<circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 5.5a3.2 3.2 0 0 1 0 6"/><path d="M18 14.6a6 6 0 0 1 3 5.4"/>'),
+    bolt: svg('<path d="M13 3L5 14h6l-1 7 8-11h-6l1-7z"/>'),
+    clock: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
+    refresh: svg('<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/>'),
+    sliders: svg('<path d="M4 8h10M18 8h2M4 16h4M12 16h8"/><circle cx="16" cy="8" r="2"/><circle cx="10" cy="16" r="2"/>'),
+    download: svg('<path d="M12 4v10"/><path d="M8 11l4 4 4-4"/><path d="M5 19h14"/>')
+  };
+
+  function kpi(label, value, extra, cls, icon) {
+    var body = '<span class="label">' + label + '</span>' +
       '<span class="value' + (cls ? ' ' + cls : '') + '">' + value + '</span>' +
-      (extra ? extra : '') + '</div>';
+      (extra ? extra : '');
+    if (!icon) return '<div class="kpi">' + body + '</div>';
+    return '<div class="kpi with-ico"><span class="ico ' + icon.tone + '">' + icon.svg + '</span>' +
+      '<span class="body">' + body + '</span></div>';
+  }
+
+  /** Строка «показатель + полоска» для блока «Как работает агент». */
+  function meterRow(name, valueText, fill, note, tone) {
+    return '<div class="meter-row">' +
+      '<span class="top"><span class="m-name">' + name + '</span>' +
+      '<span class="m-val">' + valueText + '</span></span>' +
+      '<span class="meter-track"><span class="meter-fill' + (tone ? ' ' + tone : '') +
+      '" style="width:' + Math.round(Math.max(0, Math.min(1, fill)) * 100) + '%"></span></span>' +
+      (note ? '<span class="m-note">' + note + '</span>' : '') +
+      '</div>';
+  }
+
+  function noteCard(tone, icon, title, text) {
+    return '<div class="note-card"><span class="ico ' + tone + '">' + icon + '</span>' +
+      '<span><span class="t">' + title + '</span><br><span class="d">' + text + '</span></span></div>';
   }
   function statusPill(online, min) {
     return '<span class="status-pill"><span class="dot ' + (online ? 'ok' : 'down') + '"></span>' +
@@ -388,9 +425,16 @@
     }).join('');
   }
 
+  /** Заглушка вместо содержимого страницы, если запрошенной карточки нет. */
+  function notFound(text) {
+    var box = document.querySelector('.content');
+    if (box) box.innerHTML = '<p>' + text + '</p>';
+  }
+
   /* ---------- переключатель периода ---------- */
 
   function initPeriod(onChange) {
+    setRange();
     var box = document.querySelector('.period-pills');
     if (!box) return;
     box.addEventListener('click', function (e) {
@@ -400,6 +444,7 @@
       box.querySelectorAll('.pill').forEach(function (p) {
         p.classList.toggle('active', p === b);
       });
+      setRange();
       onChange(state.period);
     });
     box.querySelectorAll('.pill').forEach(function (p) {
@@ -408,7 +453,19 @@
   }
 
   function periodWord(p) {
-    return p === 7 ? 'за неделю' : p === 30 ? 'за месяц' : 'за 3 месяца';
+    return p === 1 ? 'сегодня' : p === 7 ? 'за неделю' : p === 30 ? 'за месяц' : 'за 3 месяца';
+  }
+
+  /** Подпись выбранного диапазона дат: считается от периода, вручную не выбирается. */
+  function rangeLabel(period) {
+    var end = M.today;
+    var start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - (period - 1));
+    var year = NBSP + end.getFullYear();
+    return period === 1 ? fmtDate(end) + year : fmtDate(start) + ' — ' + fmtDate(end) + year;
+  }
+  function setRange() {
+    var r = el('dateRange');
+    if (r) r.textContent = rangeLabel(state.period);
   }
 
   /* ---------- выгрузка отчёта ---------- */
@@ -483,16 +540,21 @@
       var a = M.agents[selected];
       var s = agentStats(a, state.period);
 
-      el('adName').textContent = a.name;
-      el('adMeta').innerHTML = a.platform + ' · ' + statusPill(s.online, a.lastSeenMin);
+      el('adMeta').innerHTML = 'Ключевые показатели агента «' + a.name + '» · ' +
+        a.platform + ' · ' + statusPill(s.online, a.lastSeenMin);
 
       el('adKpi').innerHTML =
-        kpi('Операций', fmtInt(s.ops), deltaHtml(s.opsDelta)) +
-        kpi('Повторные обращения', fmtPct(s.repeatShare, 0),
-          '<span class="delta">возвращаются к агенту снова</span>') +
+        kpi('Обращений', fmtInt(s.ops), deltaHtml(s.opsDelta), '',
+          { tone: 'i1', svg: ICON.chat }) +
+        kpi('Клиентов обслужено', fmtInt(s.uniqueUsers),
+          '<span class="delta">разных людей ' + periodWord(state.period) + '</span>', '',
+          { tone: 'i2', svg: ICON.users }) +
+        kpi('Автоматизировано', fmtPct(s.autoPct, 0),
+          '<span class="delta">без участия человека</span>', 'good',
+          { tone: 'i3', svg: ICON.bolt }) +
         kpi('Среднее время ответа', fmtSec(s.avgReply),
-          '<span class="delta">ожидание клиента ' + fmtSec(s.avgWait) + '</span>') +
-        kpi('Автоматизировано', fmtPct(s.autoPct, 0), '', 'good');
+          '<span class="delta">ожидание клиента ' + fmtSec(s.avgWait) + '</span>', '',
+          { tone: 'i4', svg: ICON.clock });
 
       el('adSaved').innerHTML =
         '<span class="label">Сэкономлено ' + periodWord(state.period) + '</span>' +
@@ -510,6 +572,28 @@
         { amount: Math.round(s.savedMoney), kind: 'cost', caption: 'Если бы<br>вручную' },
         { amount: Math.round(s.clientCost), kind: 'agent', caption: 'Агент' }
       ]);
+
+      var inNorm = s.avgReply ? Math.min(1, REPLY_NORM_MS / s.avgReply) : 1;
+      el('adQuality').innerHTML =
+        meterRow('Успешных операций', fmtPct(s.successRate, 1), s.successRate,
+          'обращения, доведённые до ответа', s.successRate >= 0.98 ? 'good' : 'warn') +
+        meterRow('Передано человеку', fmtInt(s.escalated), s.ops ? s.escalated / s.ops : 0,
+          'из ' + fmtInt(s.ops) + ' ' + plural(s.ops, 'обращения', 'обращений', 'обращений') +
+          ' — остальное агент закрыл сам', 'warn') +
+        meterRow('Возвращаются снова', fmtPct(s.repeatShare, 0), s.repeatShare,
+          'доля тех, кто обратился к агенту не первый раз') +
+        meterRow('Ответ в пределах нормы', fmtSec(s.avgReply), inNorm,
+          'норма — ' + fmtSec(REPLY_NORM_MS) + ' на ответ',
+          inNorm >= 1 ? 'good' : 'warn');
+
+      el('adNotes').innerHTML =
+        noteCard('n1', ICON.refresh, 'Данные обновляются сами',
+          'последнее событие от агента — ' + fmtAgo(a.lastSeenMin)) +
+        noteCard('n2', ICON.sliders, 'Расчёт по вашим настройкам',
+          fmtMoney(s.client.hourlyRate) + '/час оператора, ' + s.client.manualMin +
+          NBSP + 'мин на обращение вручную') +
+        noteCard('n3', ICON.download, 'Отчёт можно забрать',
+          'кнопка «Скачать отчёт» — CSV за выбранный период');
 
       var days = s.days;
       redraws = [
@@ -679,7 +763,7 @@
   function initAdminClient() {
     var cid = new URLSearchParams(location.search).get('c') || Object.keys(M.clients)[0];
     var c = M.clients[cid];
-    if (!c) { document.querySelector('.shell').innerHTML = '<p>Клиент не найден.</p>'; return; }
+    if (!c) { notFound('Клиент не найден.'); return; }
 
     el('ccName').textContent = c.name;
     el('ccMeta').textContent = c.contact + ' · подключён ' + c.since;
@@ -755,7 +839,7 @@
     var q = new URLSearchParams(location.search);
     var id = q.get('a') || Object.keys(M.agents)[0];
     var a = M.agents[id];
-    if (!a) { document.querySelector('.shell').innerHTML = '<p>Агент не найден.</p>'; return; }
+    if (!a) { notFound('Агент не найден.'); return; }
 
     var back = el('backLink');
     if (q.get('from') === 'client') {

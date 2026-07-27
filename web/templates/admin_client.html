@@ -7,101 +7,132 @@
   <link rel="stylesheet" href="../static/css/app.css">
 </head>
 <body data-page="admin-client">
-<div class="shell">
+<div class="app">
 
-  <header class="topbar">
+  <aside class="sidebar">
     <a class="brand" href="admin_overview.html">
-      <span class="mark">AGENT STATS</span>
-      <span class="name">панель агентства</span>
+      <span class="logo" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="3.4" r="1.4"/><path d="M9 13v1.6M15 13v1.6"/></svg>
+      </span>
+      <span class="brand-name">AI Agents</span>
     </a>
-    <div class="whoami">
-      <span><b>Админ агентства</b></span>
-      <a class="logout" href="#">Выйти</a>
+
+    <nav class="side-nav">
+      <a href="admin_overview.html">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+        Обзор
+      </a>
+      <a href="admin_clients.html" class="active">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 5.5a3.2 3.2 0 0 1 0 6"/><path d="M18 14.6a6 6 0 0 1 3 5.4"/></svg>
+        Клиенты
+      </a>
+    </nav>
+
+    <div class="side-spacer"></div>
+
+    <div class="side-foot">
+      <div class="who">
+        <b>Админ агентства</b>
+        <span>Полный доступ</span>
+      </div>
+      <a class="logout" href="#">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 17l5-5-5-5"/><path d="M20 12H9"/><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3"/></svg>
+        Выйти
+      </a>
     </div>
-  </header>
+  </aside>
 
-  <nav class="subnav">
-    <a href="admin_overview.html">Обзор</a>
-    <a href="admin_clients.html" class="active">Клиенты</a>
-  </nav>
+  <main class="content">
 
-  <a class="back-link" href="admin_clients.html">← Все клиенты</a>
+    <a class="back-link" href="admin_clients.html">← Все клиенты</a>
 
-  <h1 class="hero" id="ccName">—</h1>
-  <p class="hero-sub" id="ccMeta">—</p>
-
-  <div class="period-row">
-    <div class="period-pills">
-      <button class="pill" type="button" data-period="7">7 дней</button>
-      <button class="pill" type="button" data-period="30">30 дней</button>
-      <button class="pill" type="button" data-period="90">90 дней</button>
-    </div>
-  </div>
-
-  <div class="kpi-grid" id="ccKpi"></div>
-
-  <div class="card" style="margin-bottom:14px">
-    <h3>Агенты клиента</h3>
-    <p class="sub">Ключ подставляется в <code>.env</code> бота при подключении</p>
-    <div class="agent-rows" id="ccAgents"></div>
-
-    <div style="margin-top:16px">
-      <button class="ghost-btn" type="button" id="ccAddAgent">+ Добавить агента</button>
+    <div class="page-head">
+      <div>
+        <h1 class="page-title" id="ccName">—</h1>
+        <p class="page-sub" id="ccMeta">—</p>
+      </div>
+      <div class="head-actions">
+        <span class="date-range">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+          <span id="dateRange">—</span>
+        </span>
+      </div>
     </div>
 
-    <div class="new-agent-form" id="newAgentForm" hidden>
+    <div class="period-row">
+      <div class="period-pills">
+        <button class="pill" type="button" data-period="1">Сегодня</button>
+        <button class="pill" type="button" data-period="7">7 дней</button>
+        <button class="pill" type="button" data-period="30">30 дней</button>
+        <button class="pill" type="button" data-period="90">90 дней</button>
+      </div>
+    </div>
+
+    <div class="kpi-grid" id="ccKpi"></div>
+
+    <div class="card" style="margin-bottom:14px">
+      <h3>Агенты клиента</h3>
+      <p class="sub">Ключ подставляется в <code>.env</code> бота при подключении</p>
+      <div class="agent-rows" id="ccAgents"></div>
+
+      <div style="margin-top:16px">
+        <button class="ghost-btn" type="button" id="ccAddAgent">+ Добавить агента</button>
+      </div>
+
+      <div class="new-agent-form" id="newAgentForm" hidden>
+        <div class="param-grid">
+          <div class="field">
+            <label for="naName">Название агента</label>
+            <input type="text" id="naName" placeholder="Например: Запись на пробное">
+          </div>
+          <div class="field">
+            <label for="naPlatform">Платформа</label>
+            <input type="text" id="naPlatform" value="Telegram">
+          </div>
+          <div class="field">
+            <label for="naNote">Комментарий</label>
+            <input type="text" id="naNote" placeholder="Необязательно">
+          </div>
+        </div>
+        <div class="form-actions">
+          <button class="cta-btn" type="button" id="ccCreateAgent">Создать и выдать ключ</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Параметры расчёта экономии</h3>
+      <p class="sub">По ним считается, сколько клиент экономит — цифры в его кабинете пересчитаются сразу</p>
       <div class="param-grid">
         <div class="field">
-          <label for="naName">Название агента</label>
-          <input type="text" id="naName" placeholder="Например: Запись на пробное">
+          <label for="ccRate">Ставка оператора, ₴/час</label>
+          <input type="number" id="ccRate" min="0" step="10">
+          <span class="hint">Сколько стоит час работы человека</span>
         </div>
         <div class="field">
-          <label for="naPlatform">Платформа</label>
-          <input type="text" id="naPlatform" value="Telegram">
+          <label for="ccTime">Время на обращение вручную, мин</label>
+          <input type="number" id="ccTime" min="1" step="1">
+          <span class="hint">Столько заняло бы одно обращение у человека</span>
         </div>
         <div class="field">
-          <label for="naNote">Комментарий</label>
-          <input type="text" id="naNote" placeholder="Необязательно">
+          <label for="ccFee">Абонплата клиента, ₴/мес</label>
+          <input type="number" id="ccFee" min="0" step="500">
+          <span class="hint">Нужна для расчёта маржи, клиенту не видна</span>
         </div>
       </div>
       <div class="form-actions">
-        <button class="cta-btn" type="button" id="ccCreateAgent">Создать и выдать ключ</button>
+        <button class="cta-btn" type="button" id="ccSave">Сохранить</button>
+        <span class="saved-hint" id="ccSaved" hidden>Сохранено</span>
       </div>
     </div>
-  </div>
 
-  <div class="card">
-    <h3>Параметры расчёта экономии</h3>
-    <p class="sub">По ним считается, сколько клиент экономит — цифры в его кабинете пересчитаются сразу</p>
-    <div class="param-grid">
-      <div class="field">
-        <label for="ccRate">Ставка оператора, ₴/час</label>
-        <input type="number" id="ccRate" min="0" step="10">
-        <span class="hint">Сколько стоит час работы человека</span>
-      </div>
-      <div class="field">
-        <label for="ccTime">Время на обращение вручную, мин</label>
-        <input type="number" id="ccTime" min="1" step="1">
-        <span class="hint">Столько заняло бы одно обращение у человека</span>
-      </div>
-      <div class="field">
-        <label for="ccFee">Абонплата клиента, ₴/мес</label>
-        <input type="number" id="ccFee" min="0" step="500">
-        <span class="hint">Нужна для расчёта маржи, клиенту не видна</span>
-      </div>
+    <div class="demo-switch">
+      <span>Демо-режим:</span>
+      <a href="dashboard.html">Кабинет клиента</a>
+      <a href="admin_overview.html">Админка агентства</a>
     </div>
-    <div class="form-actions">
-      <button class="cta-btn" type="button" id="ccSave">Сохранить</button>
-      <span class="saved-hint" id="ccSaved" hidden>Сохранено</span>
-    </div>
-  </div>
 
-  <div class="demo-switch">
-    <span>Демо-режим:</span>
-    <a href="dashboard.html">Кабинет клиента</a>
-    <a href="admin_overview.html">Админка агентства</a>
-  </div>
-
+  </main>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

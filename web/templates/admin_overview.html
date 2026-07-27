@@ -7,90 +7,121 @@
   <link rel="stylesheet" href="../static/css/app.css">
 </head>
 <body data-page="admin-overview">
-<div class="shell">
+<div class="app">
 
-  <header class="topbar">
+  <aside class="sidebar">
     <a class="brand" href="admin_overview.html">
-      <span class="mark">AGENT STATS</span>
-      <span class="name">панель агентства</span>
+      <span class="logo" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="3.4" r="1.4"/><path d="M9 13v1.6M15 13v1.6"/></svg>
+      </span>
+      <span class="brand-name">AI Agents</span>
     </a>
-    <div class="whoami">
-      <span><b>Админ агентства</b></span>
-      <a class="logout" href="#">Выйти</a>
+
+    <nav class="side-nav">
+      <a href="admin_overview.html" class="active">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+        Обзор
+      </a>
+      <a href="admin_clients.html">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 5.5a3.2 3.2 0 0 1 0 6"/><path d="M18 14.6a6 6 0 0 1 3 5.4"/></svg>
+        Клиенты
+      </a>
+    </nav>
+
+    <div class="side-spacer"></div>
+
+    <div class="side-foot">
+      <div class="who">
+        <b>Админ агентства</b>
+        <span>Полный доступ</span>
+      </div>
+      <a class="logout" href="#">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 17l5-5-5-5"/><path d="M20 12H9"/><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3"/></svg>
+        Выйти
+      </a>
     </div>
-  </header>
+  </aside>
 
-  <nav class="subnav">
-    <a href="admin_overview.html" class="active">Обзор</a>
-    <a href="admin_clients.html">Клиенты</a>
-  </nav>
+  <main class="content">
 
-  <h1 class="hero">Всё агентство <span class="grad">на одном экране</span></h1>
-  <p class="hero-sub">Нагрузка, расходы на API, маржа и здоровье всех агентов у всех клиентов.</p>
-
-  <div class="period-row">
-    <div class="period-pills">
-      <button class="pill" type="button" data-period="7">7 дней</button>
-      <button class="pill" type="button" data-period="30">30 дней</button>
-      <button class="pill" type="button" data-period="90">90 дней</button>
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">Обзор агентства</h1>
+        <p class="page-sub">Нагрузка, расходы на API, маржа и здоровье всех агентов у всех клиентов.</p>
+      </div>
+      <div class="head-actions">
+        <span class="date-range">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+          <span id="dateRange">—</span>
+        </span>
+        <button class="cta-btn" type="button" id="btnReport">Выгрузить в CSV</button>
+      </div>
     </div>
-    <button class="cta-btn" type="button" id="btnReport">Выгрузить в CSV</button>
-  </div>
 
-  <div class="kpi-grid" id="ovKpi"></div>
+    <div class="period-row">
+      <div class="period-pills">
+        <button class="pill" type="button" data-period="1">Сегодня</button>
+        <button class="pill" type="button" data-period="7">7 дней</button>
+        <button class="pill" type="button" data-period="30">30 дней</button>
+        <button class="pill" type="button" data-period="90">90 дней</button>
+      </div>
+    </div>
 
-  <div class="grid-2">
+    <div class="kpi-grid" id="ovKpi"></div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>Расход на API по дням</h3>
+        <p class="sub">Суммарно по всем агентам агентства</p>
+        <canvas id="ovChartCost"></canvas>
+      </div>
+      <div class="card">
+        <h3>Расходы месяца</h3>
+        <p class="sub">Факт и прогноз до конца месяца</p>
+        <div class="savings-box" id="ovForecast" style="background:var(--surface-2); margin-top:0"></div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>Нагрузка по дням</h3>
+        <p class="sub">Операции всех агентов вместе</p>
+        <canvas id="ovChartOps"></canvas>
+      </div>
+      <div class="card">
+        <h3>Здоровье</h3>
+        <p class="sub">Связь, скорость, расход токенов</p>
+        <div class="kpi-grid" id="ovHealth" style="grid-template-columns:1fr; margin-bottom:0"></div>
+      </div>
+    </div>
+
     <div class="card">
-      <h3>Расход на API по дням</h3>
-      <p class="sub">Суммарно по всем агентам агентства</p>
-      <canvas id="ovChartCost"></canvas>
+      <h3>Агенты</h3>
+      <p class="sub">Отсортированы по нагрузке. Клик по строке — детали агента</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Агент и клиент</th>
+              <th>Статус</th>
+              <th style="text-align:right">Операций</th>
+              <th style="text-align:right">Ошибки</th>
+              <th style="text-align:right">Расход</th>
+              <th style="text-align:right">За операцию</th>
+            </tr>
+          </thead>
+          <tbody id="ovTable"></tbody>
+        </table>
+      </div>
     </div>
-    <div class="card">
-      <h3>Расходы месяца</h3>
-      <p class="sub">Факт и прогноз до конца месяца</p>
-      <div class="savings-box" id="ovForecast" style="background:var(--surface-2); margin-top:0"></div>
-    </div>
-  </div>
 
-  <div class="grid-2">
-    <div class="card">
-      <h3>Нагрузка по дням</h3>
-      <p class="sub">Операции всех агентов вместе</p>
-      <canvas id="ovChartOps"></canvas>
+    <div class="demo-switch">
+      <span>Демо-режим:</span>
+      <a href="dashboard.html">Кабинет клиента</a>
+      <a href="admin_overview.html">Админка агентства</a>
     </div>
-    <div class="card">
-      <h3>Здоровье</h3>
-      <p class="sub">Связь, скорость, расход токенов</p>
-      <div class="kpi-grid" id="ovHealth" style="grid-template-columns:1fr; margin-bottom:0"></div>
-    </div>
-  </div>
 
-  <div class="card">
-    <h3>Агенты</h3>
-    <p class="sub">Отсортированы по нагрузке. Клик по строке — детали агента</p>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Агент и клиент</th>
-            <th>Статус</th>
-            <th style="text-align:right">Операций</th>
-            <th style="text-align:right">Ошибки</th>
-            <th style="text-align:right">Расход</th>
-            <th style="text-align:right">За операцию</th>
-          </tr>
-        </thead>
-        <tbody id="ovTable"></tbody>
-      </table>
-    </div>
-  </div>
-
-  <div class="demo-switch">
-    <span>Демо-режим:</span>
-    <a href="dashboard.html">Кабинет клиента</a>
-    <a href="admin_overview.html">Админка агентства</a>
-  </div>
-
+  </main>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

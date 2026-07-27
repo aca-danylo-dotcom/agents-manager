@@ -7,86 +7,112 @@
   <link rel="stylesheet" href="../static/css/app.css">
 </head>
 <body data-page="dashboard">
-<div class="shell">
+<div class="app">
 
-  <header class="topbar">
+  <aside class="sidebar">
     <a class="brand" href="dashboard.html">
-      <span class="mark">AGENT STATS</span>
-      <span class="name">статистика ваших ИИ-агентов</span>
+      <span class="logo" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="3.4" r="1.4"/><path d="M9 13v1.6M15 13v1.6"/></svg>
+      </span>
+      <span class="brand-name">AI Agents</span>
     </a>
-    <div class="whoami">
-      <span><b id="clientName">—</b></span>
-      <a class="logout" href="#">Выйти</a>
-    </div>
-  </header>
 
-  <h1 class="hero">Ваши агенты <span class="grad">работают</span></h1>
-  <p class="hero-sub">Сколько обращений закрыто без вашего участия и во что это обошлось бы, если бы тем же занимался человек.</p>
-
-  <div class="period-row">
-    <div class="period-pills">
-      <button class="pill" type="button" data-period="7">7 дней</button>
-      <button class="pill" type="button" data-period="30">30 дней</button>
-      <button class="pill" type="button" data-period="90">90 дней</button>
-    </div>
-    <button class="cta-btn" type="button" id="btnReport">Скачать отчёт</button>
-  </div>
-
-  <div class="split">
-
-    <aside class="side-panel">
+    <div>
       <div class="side-title">
         <span>Ваши агенты</span>
         <span class="count" id="agentCount">—</span>
       </div>
       <div class="agent-list" id="agentList"></div>
-    </aside>
-
-    <div class="detail-pane">
-
-      <div class="card" style="margin-bottom:14px">
-        <h3 id="adName">—</h3>
-        <p class="sub" id="adMeta">—</p>
-        <div class="kpi-grid" id="adKpi" style="margin-bottom:0"></div>
-      </div>
-
-      <div class="grid-2">
-        <div class="card">
-          <h3>Динамика по дням</h3>
-          <p class="sub">Сколько обращений агент обработал каждый день</p>
-          <canvas id="adChart"></canvas>
-        </div>
-        <div class="card">
-          <h3>Что это дало</h3>
-          <p class="sub">Считаем по вашей ставке оператора и времени на одно обращение</p>
-          <div class="savings-box" id="adSaved"></div>
-          <div class="kpi-grid" style="grid-template-columns:1fr; margin:14px 0 0" id="adRoi"></div>
-        </div>
-      </div>
-
-      <div class="grid-2">
-        <div class="card">
-          <h3>Когда к вам обращаются</h3>
-          <p class="sub">Распределение обращений по часам суток</p>
-          <canvas id="adHours"></canvas>
-        </div>
-        <div class="card">
-          <h3>Сравнение затрат</h3>
-          <p class="sub">Тот же объём работы руками против стоимости агента</p>
-          <div class="bars-compare" id="adCompare"></div>
-        </div>
-      </div>
-
     </div>
-  </div>
 
-  <p class="foot-note">Данные обновляются автоматически по мере работы агентов.</p>
-  <div class="demo-switch">
-    <span>Демо-режим:</span>
-    <a href="dashboard.html">Кабинет клиента</a>
-    <a href="admin_overview.html">Админка агентства</a>
-  </div>
+    <div class="side-spacer"></div>
 
+    <div class="side-foot">
+      <div class="who">
+        <b id="clientName">—</b>
+        <span>Кабинет клиента</span>
+      </div>
+      <a class="logout" href="#">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 17l5-5-5-5"/><path d="M20 12H9"/><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3"/></svg>
+        Выйти
+      </a>
+    </div>
+  </aside>
+
+  <main class="content">
+
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">Обзор</h1>
+        <p class="page-sub" id="adMeta">—</p>
+      </div>
+      <div class="head-actions">
+        <span class="date-range">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+          <span id="dateRange">—</span>
+        </span>
+        <button class="cta-btn" type="button" id="btnReport">Скачать отчёт</button>
+      </div>
+    </div>
+
+    <div class="period-row">
+      <div class="period-pills">
+        <button class="pill" type="button" data-period="1">Сегодня</button>
+        <button class="pill" type="button" data-period="7">7 дней</button>
+        <button class="pill" type="button" data-period="30">30 дней</button>
+        <button class="pill" type="button" data-period="90">90 дней</button>
+      </div>
+    </div>
+
+    <div class="kpi-grid" id="adKpi"></div>
+
+    <div class="grid-main">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Динамика обращений по дням</h3>
+            <p class="sub">Сколько обращений агент обработал каждый день</p>
+          </div>
+          <span class="legend"><span class="swatch"></span>Обращения</span>
+        </div>
+        <canvas id="adChart"></canvas>
+      </div>
+      <div class="card">
+        <h3>Что это дало</h3>
+        <p class="sub">Считаем по вашей ставке оператора и времени на одно обращение</p>
+        <div class="savings-box" id="adSaved"></div>
+        <div class="kpi-grid" style="grid-template-columns:1fr; margin:14px 0 0" id="adRoi"></div>
+      </div>
+    </div>
+
+    <div class="grid-3">
+      <div class="card">
+        <h3>Когда к вам обращаются</h3>
+        <p class="sub">Распределение обращений по часам суток</p>
+        <canvas id="adHours"></canvas>
+      </div>
+      <div class="card">
+        <h3>Сравнение затрат</h3>
+        <p class="sub">Тот же объём работы руками против стоимости агента</p>
+        <div class="bars-compare" id="adCompare"></div>
+      </div>
+      <div class="card">
+        <h3>Как работает агент</h3>
+        <p class="sub">Всё посчитано из событий самого агента</p>
+        <div class="meter-list" id="adQuality"></div>
+      </div>
+    </div>
+
+    <div class="note-row" id="adNotes"></div>
+
+    <p class="foot-note">Данные обновляются автоматически по мере работы агентов.</p>
+    <div class="demo-switch">
+      <span>Демо-режим:</span>
+      <a href="dashboard.html">Кабинет клиента</a>
+      <a href="admin_overview.html">Админка агентства</a>
+    </div>
+
+  </main>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
