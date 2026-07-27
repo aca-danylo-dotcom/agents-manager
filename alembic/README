@@ -1,0 +1,7 @@
+Миграции базы Agent Stats.
+
+Применить: alembic upgrade head
+Откатить всё: alembic downgrade base
+Новая миграция по изменениям в app/models.py: alembic revision --autogenerate -m "описание"
+
+Адрес базы alembic.ini не задаёт — его подставляет alembic/env.py из app/config.py.
