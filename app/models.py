@@ -5,6 +5,7 @@
 предпосчитанные сутки, чтобы страницы не пересчитывали сырой лог на каждый заход.
 """
 
+import secrets
 from datetime import date, datetime, timezone
 
 from sqlalchemy import (
@@ -26,6 +27,15 @@ from app.db import Base
 def utcnow() -> datetime:
     """Текущее время в UTC. Все отметки времени храним в UTC, переводим при показе."""
     return datetime.now(timezone.utc)
+
+
+# по префиксу ключ узнаётся в логах и в чужом .env
+KEY_PREFIX = "as_"
+
+
+def generate_api_key() -> str:
+    """Ключ агента: префикс + 43 случайных символа. Проверка ключа — в app/security.py."""
+    return KEY_PREFIX + secrets.token_urlsafe(32)
 
 
 class Client(Base):
@@ -86,7 +96,10 @@ class Agent(Base):
     platform: Mapped[str] = mapped_column(String(50), nullable=False, default="Telegram")
     note: Mapped[str | None] = mapped_column(String(500))
 
-    api_key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    # ключ выдаётся сам: агента нельзя завести без него
+    api_key: Mapped[str] = mapped_column(
+        String(64), nullable=False, unique=True, index=True, default=generate_api_key
+    )
 
     # время последнего события: по нему считается «активен / нет связи»
     last_seen: Mapped[datetime | None] = mapped_column(DateTime)
@@ -173,4 +186,14 @@ class DailyStat(Base):
         return f"<DailyStat agent={self.agent_id} {self.day} ops={self.ops}>"
 
 
-__all__ = ["Base", "Client", "User", "Agent", "Event", "DailyStat", "utcnow"]
+__all__ = [
+    "Base",
+    "Client",
+    "User",
+    "Agent",
+    "Event",
+    "DailyStat",
+    "utcnow",
+    "generate_api_key",
+    "KEY_PREFIX",
+]

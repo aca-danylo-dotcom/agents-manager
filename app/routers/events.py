@@ -1,0 +1,39 @@
+"""Приём событий от ботов: POST /api/v1/events.
+
+Ответ 202: событие принято и записано в сырой лог. Считать метрики из него будет
+агрегация (этап 7) — здесь запись должна быть максимально дешёвой, потому что
+боты шлют события в горячем пути и ждать нас не должны.
+"""
+
+from fastapi import APIRouter, Depends, status
+from sqlalchemy.orm import Session
+
+from app.db import get_db
+from app.models import Agent, Event, utcnow
+from app.schemas import EventAccepted, EventIn
+from app.security import require_agent
+
+router = APIRouter(prefix="/api/v1", tags=["events"])
+
+
+@router.post("/events", status_code=status.HTTP_202_ACCEPTED, response_model=EventAccepted)
+def ingest_event(
+    event: EventIn,
+    agent: Agent = Depends(require_agent),
+    db: Session = Depends(get_db),
+) -> EventAccepted:
+    """Записать событие агента, чей ключ пришёл в заголовке."""
+    row = Event(
+        agent_id=agent.id,
+        type=event.type,
+        # mode="json" — чтобы вложенные даты легли в JSON-колонку строками
+        payload=event.payload.model_dump(mode="json"),
+        occurred_at=event.occurred_at or utcnow(),
+    )
+    db.add(row)
+
+    # по last_seen страницы показывают «активен / нет связи»
+    agent.last_seen = utcnow()
+
+    db.commit()
+    return EventAccepted(event_id=row.id)

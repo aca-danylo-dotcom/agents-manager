@@ -50,12 +50,45 @@ copy .env.example .env          # необязательно: без .env бер
 | `/` | лендинг, выбор роли |
 | `/dashboard` | кабинет клиента |
 | `/admin/overview`, `/admin/clients`, `/admin/client`, `/admin/agent` | админские страницы |
+| `/api/v1/events` | приём событий от ботов (POST, ключ агента) |
 | `/health` | проверка, что приложение поднялось |
 | `/docs` | автодокументация FastAPI |
 
 Короткие адреса переадресуют на файловые (`/web/templates/dashboard.html`) — так одни и те же файлы работают и на сервере, и на GitHub Pages, и двойным кликом. На этапе 6, когда появится общий `base.html`, короткие адреса станут основными.
 
 Данные страницы по-прежнему берут из `mock-data.js` в браузере — БД подключается на этапе 6. Аутентификации нет, доступ открыт: это этап 9.
+
+## Приём событий от ботов
+
+Бот шлёт три типа событий на `POST /api/v1/events`, подписывая их своим ключом.
+
+| Тип | Payload | Зачем |
+|---|---|---|
+| `operation_completed` | `external_user_id`, `started_at`, `responded_at`, `result` (`automated`/`escalated`) | операции, уникальные и повторные клиенты, % автоматизации, время ответа |
+| `error` | `kind`, `message` | error rate, лог ошибок в админке |
+| `tokens_used` | `tokens_in`, `tokens_out`, `cost`, `provider` | расход и себестоимость (только для агентства) |
+
+Незнакомые поля в `payload` не отбрасываются и не ломают запрос — протокол расширяется
+без миграций и без одновременного обновления всех ботов. Ответ — `202` с `event_id`;
+без ключа или с чужим ключом — `401`, кривой payload — `422`. Каждое событие обновляет
+`last_seen` агента, по нему страницы показывают «активен / нет связи».
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/events \
+  -H "Authorization: Bearer as_xxxxxxxx" \
+  -H "Content-Type: application/json" \
+  -d '{"type":"operation_completed",
+       "payload":{"external_user_id":"12345","result":"automated"}}'
+```
+
+Ключ агента выдаётся при его создании. Пока админки нет (этап 5), клиент с агентом заводится скриптом:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\create_agent.py --client "Вымпел" --agent "Консультант"
+.\.venv\Scripts\python.exe scripts\create_agent.py --list
+```
+
+Со стороны бота всё это закрывает `integrations/report_event.py` — см. [integrations/README.md](integrations/README.md).
 
 ## Структура
 
@@ -64,7 +97,15 @@ app/
   config.py              — настройки из .env, пути к шаблонам и статике
   db.py                  — engine, сессии, Base
   models.py              — clients, users, agents, events, daily_stats
+  schemas.py             — схемы трёх типов событий
+  security.py            — проверка ключа агента
   main.py                — FastAPI: страницы, статика, /health
+  routers/events.py      — POST /api/v1/events
+integrations/
+  report_event.py        — helper для ботов: асинхронный, ничего не роняет
+scripts/
+  create_agent.py        — завести клиента с агентом и получить ключ
+tests/                   — pytest: события, доступ по ключу, страницы
 alembic/
   env.py                 — берёт адрес базы и метаданные из app/
   versions/0001_init.py  — первая миграция, пять таблиц

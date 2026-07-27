@@ -1,7 +1,8 @@
-"""FastAPI-приложение: отдаёт страницы дашборда и статику.
+"""FastAPI-приложение: отдаёт страницы дашборда и статику, принимает события от ботов.
 
-Этап 3 — каркас. Доступ пока открыт, цифры по-прежнему считает `mock-data.js` в браузере:
-реальные данные из БД подключаются на этапе 6, авторизация — на этапе 9.
+Цифры на страницах пока считает `mock-data.js` в браузере: реальные данные из БД
+подключаются на этапе 6, вход по логину — на этапе 9. Приём событий (`/api/v1/events`)
+защищён ключом агента и работает уже сейчас.
 
 Про адреса. Вёрстка этапа 2 остаётся самодостаточной: те же файлы лежат на GitHub Pages
 и открываются двойным кликом, поэтому ссылки внутри них — относительные имена файлов, а
@@ -18,8 +19,12 @@ from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
 
 from app.config import BASE_DIR, DEBUG, STATIC_DIR, TEMPLATES_DIR
+from app.routers import events
 
 app = FastAPI(title="Agent Stats", debug=DEBUG)
+
+# приём событий от ботов
+app.include_router(events.router)
 
 # статика лежит там же, где её ищет вёрстка
 app.mount("/web/static", StaticFiles(directory=STATIC_DIR), name="static")
