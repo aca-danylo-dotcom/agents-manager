@@ -515,11 +515,11 @@
       redraws = [
         function () {
           drawLine('adChart', days.map(function (d) { return d.ops; }),
-            { labels: days.map(function (d) { return fmtDate(d.date); }), height: 190 });
+            { labels: days.map(function (d) { return fmtDate(d.date); }), height: 240 });
         },
         function () {
           drawBars('adHours', a.hours, {
-            height: 150,
+            height: 200,
             labels: a.hours.map(function (_, i) { return i % 6 === 0 ? i + ':00' : ''; })
           });
         }
@@ -604,7 +604,7 @@
       redraws = [
         function () {
           drawBars('ovChartCost', groupSeries(all, state.period, 'cost'), {
-            height: 180,
+            height: 240,
             fmt: function (v) { return Math.round(v) + NBSP + '₴'; },
             labels: days.map(function (d, i) {
               var step = Math.ceil(days.length / 5);
@@ -614,7 +614,7 @@
         },
         function () {
           drawLine('ovChartOps', groupSeries(all, state.period, 'ops'), {
-            height: 180,
+            height: 240,
             labels: days.map(function (d) { return fmtDate(d.date); })
           });
         }
@@ -811,11 +811,11 @@
       redraws = [
         function () {
           drawLine('aaChartOps', days.map(function (d) { return d.ops; }),
-            { labels: days.map(function (d) { return fmtDate(d.date); }), height: 180 });
+            { labels: days.map(function (d) { return fmtDate(d.date); }), height: 240 });
         },
         function () {
           drawBars('aaChartCost', days.map(function (d) { return d.cost; }), {
-            height: 180,
+            height: 240,
             fmt: function (v) { return Math.round(v) + NBSP + '₴'; },
             labels: days.map(function (d, i) {
               var step = Math.ceil(days.length / 5);
@@ -825,7 +825,7 @@
         },
         function () {
           drawBars('aaHours', a.hours, {
-            height: 150,
+            height: 200,
             labels: a.hours.map(function (_, i) { return i % 6 === 0 ? i + ':00' : ''; })
           });
         }

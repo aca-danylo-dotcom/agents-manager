@@ -153,8 +153,8 @@ h1.hero .grad { color: var(--accent-1); }
 .kpi .delta.down { color: var(--danger); }
 
 /* ---------- карточки ---------- */
-.grid-2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; margin-bottom: 14px; }
-@media (max-width: 1080px) { .grid-2 { grid-template-columns: 1fr; } }
+/* каждый блок статистики — отдельным рядом: читается списком сверху вниз */
+.grid-2 { display: grid; grid-template-columns: 1fr; gap: 14px; margin-bottom: 14px; }
 
 .card {
   background: var(--surface); color: var(--text); border: 1px solid var(--border); box-shadow: var(--shadow);
