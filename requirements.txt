@@ -4,6 +4,8 @@ jinja2==3.1.4
 python-multipart==0.0.12
 sqlalchemy==2.0.51
 alembic==1.13.3
+# драйвер Postgres (рабочая база на хостинге); локально по умолчанию SQLite — драйвер не мешает
+psycopg[binary]==3.3.4
 apscheduler==3.10.4
 python-dotenv==1.0.1
 pytest==8.3.3

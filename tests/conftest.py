@@ -1,4 +1,9 @@
-"""Общая обвязка тестов: отдельная временная база, чистая на каждый запуск."""
+"""Общая обвязка тестов: отдельная временная база, чистая на каждый запуск.
+
+По умолчанию база — временный файл SQLite. Чтобы прогнать тот же набор на рабочем
+Postgres, задайте `TEST_DATABASE_URL` (тесты создают и сносят схему целиком, поэтому
+подставлять туда боевую базу нельзя — только пустую проверочную).
+"""
 
 import os
 import tempfile
@@ -6,7 +11,7 @@ from pathlib import Path
 
 # адрес базы читается при импорте app.config, поэтому подменяем его до импортов ниже
 _TMP_DB = Path(tempfile.mkdtemp(prefix="agent-stats-tests-")) / "test.db"
-os.environ["DATABASE_URL"] = f"sqlite:///{_TMP_DB}"
+os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL") or f"sqlite:///{_TMP_DB}"
 os.environ["DB_PATH"] = str(_TMP_DB)
 
 # ночная агрегация в тестах не нужна: свёртку тесты вызывают сами и проверяют

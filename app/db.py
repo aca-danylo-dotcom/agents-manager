@@ -7,12 +7,19 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import DATABASE_URL
 
+_IS_SQLITE = DATABASE_URL.startswith("sqlite")
+
 # check_same_thread нужен только SQLite: сессию создаёт один поток, работает другой
-_connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+_connect_args = {"check_same_thread": False} if _IS_SQLITE else {}
 
-engine = create_engine(DATABASE_URL, connect_args=_connect_args, future=True)
+# Postgres у нас облачный (Neon) и гасит вычисления после нескольких минут тишины:
+# соединение в пуле к этому моменту уже мертво. pool_pre_ping проверяет его перед
+# выдачей и переоткрывает молча, pool_recycle не даёт залежаться совсем старым.
+_pool_args = {} if _IS_SQLITE else {"pool_pre_ping": True, "pool_recycle": 300}
 
-if DATABASE_URL.startswith("sqlite"):
+engine = create_engine(DATABASE_URL, connect_args=_connect_args, future=True, **_pool_args)
+
+if _IS_SQLITE:
 
     @event.listens_for(engine, "connect")
     def _enable_foreign_keys(dbapi_connection, _record):

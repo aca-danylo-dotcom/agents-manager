@@ -16,7 +16,23 @@ STATIC_DIR = BASE_DIR / "web" / "static"
 
 # файл базы; по умолчанию рядом с проектом, в .gitignore
 DB_PATH = Path(os.getenv("DB_PATH") or (BASE_DIR / "agent_stats.db"))
-DATABASE_URL = os.getenv("DATABASE_URL") or f"sqlite:///{DB_PATH}"
+
+
+def normalize_db_url(url: str) -> str:
+    """Привести адрес базы к виду, который понимает SQLAlchemy 2.
+
+    Хостинги (Neon, Railway, Heroku) выдают строку `postgres://…` или
+    `postgresql://…`. Без явного драйвера SQLAlchemy ищет psycopg2, которого у нас
+    нет, — подставляем psycopg 3. Адреса SQLite не трогаем.
+    """
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url.removeprefix("postgres://")
+    if url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url.removeprefix("postgresql://")
+    return url
+
+
+DATABASE_URL = normalize_db_url(os.getenv("DATABASE_URL") or f"sqlite:///{DB_PATH}")
 
 # сколько минут без событий считаем «нет связи» с агентом
 OFFLINE_AFTER_MIN = int(os.getenv("OFFLINE_AFTER_MIN") or 120)
